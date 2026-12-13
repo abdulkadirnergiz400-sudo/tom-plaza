@@ -1,0 +1,2 @@
+# Proposed contributor guide
+Use a separate branch and focused pull request. Describe the problem, approach, tests and limitations. Add deterministic synthetic fixtures, avoid credentials and personal data, and do not require paid API calls in default tests. Keep model output untrusted. Changes to external side effects require explicit approval boundaries and negative tests. Licensing and public contribution terms are pending owner approval.
