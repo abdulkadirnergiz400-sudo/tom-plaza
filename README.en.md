@@ -17,7 +17,7 @@ Early-stage research and development; not production-ready. The repository also 
 ## Proposed public core
 Model routing, mock backend, task orchestration, validation, resilience, evaluation and synthetic examples are candidates for a separately reviewed public release. Task-graph and executor capabilities must be checked against the release commit before advertising them. Personal workflows, business data, credentials and private departmental integrations are outside the proposed public scope.
 
-See [release checklist](docs/OPEN_SOURCE_READINESS.md) and [roadmap](docs/OSS_ROADMAP.md). The repository is publicly visible. No open-source license has yet been adopted; the standalone Core is a tested review candidate, not a licensed release.
+See [release checklist](docs/OPEN_SOURCE_READINESS.md) and [roadmap](docs/OSS_ROADMAP.md). The repository is publicly visible. Selected Core source files are covered by [MIT](LICENSE-CORE), with exact scope in [LICENSING.md](LICENSING.md). The standalone package remains a review candidate.
 
 ## BOBO Game Studios — practical use case
 Yitik Bobo (Lost Star) is an independent 2D game concept about a fallen star recovering its identity and abilities. TOM Plaza's documented BOBO alpha provides a local SQLite design archive, revision history and duplicate prevention. It is a concrete example of project-scoped creative workflows, not a shipped game or a game engine. The proposed public Core would use synthetic game-development tasks to demonstrate planning, review and traceability without publishing BOBO's proprietary story, assets or game code.
