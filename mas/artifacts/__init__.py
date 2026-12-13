@@ -1,2 +1,2 @@
 from .models import Artifact, ArtifactKind, ArtifactStatus
-from .store import ArtifactStore, IntegrityError
+from .store import ArtifactStore, IntegrityError, SizeLimitError

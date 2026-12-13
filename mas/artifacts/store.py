@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import threading
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
@@ -41,6 +42,47 @@ class IntegrityError(IOError):
     """Stored bytes are missing or no longer match the recorded digest."""
 
 
+class SizeLimitError(ValueError):
+    """The write or in-memory read exceeds its configured byte budget."""
+
+
+def _check_path(path):
+    # Check before resolving or traversing a directory, including dangling links.
+    for part in (*reversed(path.parents), path):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            break
+        if (stat.S_ISLNK(info.st_mode) or
+                getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise IntegrityError(f"Linked storage path: {part}")
+    return path
+
+
+def _chunks(content, limit):
+    if isinstance(content, str):
+        # Bound encoding allocations, even for long runs of multibyte characters.
+        previous_cr = False
+        for start in range(0, len(content), 65536):
+            part = content[start:start + 65536]
+            if previous_cr and part.startswith("\n"):
+                part = part[1:]
+            previous_cr = part.endswith("\r")
+            yield part.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+    elif isinstance(content, bytes):
+        yield content
+    else:
+        remaining = limit
+        while True:
+            chunk = content.read(min(1024 * 1024, remaining + 1))
+            if not isinstance(chunk, bytes):
+                raise TypeError("Expected a binary stream")
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+
+
 def _digest(path):
     with path.open("rb") as stream:
         result = hashlib.sha256()
@@ -50,14 +92,19 @@ def _digest(path):
 
 
 class ArtifactStore:
-    def __init__(self, root):
-        root = Path(root).resolve()
+    def __init__(self, root, *, max_artifact_bytes=256 * 1024**2, max_read_bytes=8 * 1024**2):
+        for limit in (max_artifact_bytes, max_read_bytes):
+            if type(limit) is not int or limit <= 0:
+                raise ValueError("Byte limits must be positive integers")
+        self.max_artifact_bytes = max_artifact_bytes
+        self.max_read_bytes = max_read_bytes
+        root = _check_path(Path(os.path.abspath(root)))
         self.db = root / "data" / "tom_core.db"
         self.directory = root / "artifacts"
         self.tmp = self.directory / "tmp"
         self.quarantine = self.directory / "quarantine"
         for directory in (self.db.parent, self.tmp, self.quarantine):
-            directory.mkdir(parents=True, exist_ok=True)
+            _check_path(directory).mkdir(parents=True, exist_ok=True)
         with _WRITER, self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(_SCHEMA)
@@ -65,6 +112,8 @@ class ArtifactStore:
 
     @contextmanager
     def _connection(self):
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            _check_path(self.db.with_name(self.db.name + suffix))
         with closing(sqlite3.connect(self.db, timeout=5)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
@@ -81,7 +130,7 @@ class ArtifactStore:
     def _path(self, digest):
         if not re.fullmatch("[a-f0-9]{64}", digest):
             raise IntegrityError("Invalid digest")
-        return self.directory / digest[:2] / digest
+        return _check_path(self.directory / digest[:2] / digest)
 
     def _is_valid(self, digest):
         path = self._path(digest)
@@ -92,10 +141,13 @@ class ArtifactStore:
         report = {"quarantined": [], "unavailable": []}
         with self._write() as db:
             known = {r[0] for r in db.execute("SELECT digest FROM artifact_blobs")}
-            for path in self.tmp.iterdir():
+            for path in _check_path(self.tmp).iterdir():
+                _check_path(path)
                 if path.is_file() and re.fullmatch("[a-f0-9]{32}", path.name):
                     path.unlink()
-            for path in self.directory.glob("[0-9a-f][0-9a-f]/*"):
+            buckets = self.directory.glob("[0-9a-f][0-9a-f]")
+            for path in (p for bucket in buckets for p in _check_path(bucket).iterdir()):
+                _check_path(path)
                 if not path.is_file() or not re.fullmatch("[a-f0-9]{64}", path.name):
                     continue
                 if path.name not in known or path != self._path(path.name):
@@ -113,7 +165,8 @@ class ArtifactStore:
         return report
 
     def _isolate(self, path):
-        os.replace(path, self.quarantine / (path.name + "-" + uuid4().hex))
+        target = self.quarantine / (path.name + "-" + uuid4().hex)
+        os.replace(_check_path(path), _check_path(target))
 
     def write_atomic(self, content, *, kind, producer_task_id, inputs=(), meta=None):
         """Accept text, binary bytes or an open binary stream. Never execute content."""
@@ -124,8 +177,6 @@ class ArtifactStore:
         if meta is not None and not isinstance(meta, dict):
             raise TypeError("Expected metadata object")
         metadata = json.dumps(meta or {}, allow_nan=False)
-        if isinstance(content, str):
-            content = content.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
         record = uuid4().hex
         tmp = self.tmp / record
         with self._write() as db:
@@ -133,10 +184,12 @@ class ArtifactStore:
                 self._get(db, parent)
             try:
                 sha = hashlib.sha256()
-                with tmp.open("xb") as out:
-                    chunks = (content,) if isinstance(content, bytes) else iter(
-                        lambda: content.read(1024 * 1024), b"")
-                    for chunk in chunks:
+                with _check_path(tmp).open("xb") as out:
+                    size = 0
+                    for chunk in _chunks(content, self.max_artifact_bytes):
+                        size += len(chunk)
+                        if size > self.max_artifact_bytes:
+                            raise SizeLimitError("Artifact exceeds write limit")
                         sha.update(chunk)
                         out.write(chunk)
                     out.flush()
@@ -147,7 +200,7 @@ class ArtifactStore:
                 if not self._is_valid(digest):
                     if path.exists():
                         self._isolate(path)
-                    os.replace(tmp, path)
+                    os.replace(_check_path(tmp), _check_path(path))
                 db.execute("""INSERT INTO artifact_blobs VALUES (?, 1)
                     ON CONFLICT(digest) DO UPDATE SET available=1""", (digest,))
                 db.execute("INSERT INTO artifacts VALUES (?,?,?,?,?,?,?)",
@@ -157,7 +210,7 @@ class ArtifactStore:
                                ((record, i, p) for i, p in enumerate(parents)))
                 return self._get(db, record)
             finally:
-                tmp.unlink(missing_ok=True)
+                _check_path(tmp).unlink(missing_ok=True)
 
     def _get(self, db, record):
         row = db.execute("SELECT * FROM artifacts WHERE id=?", (record,)).fetchone()
@@ -205,7 +258,7 @@ class ArtifactStore:
                               (item.content_hash,)).fetchone()[0]:
                 raise IntegrityError(record)
         try:
-            stream = item.path.open("rb")
+            stream = _check_path(item.path).open("rb")
         except FileNotFoundError as exc:
             raise IntegrityError(record) from exc
         with stream:
@@ -219,7 +272,12 @@ class ArtifactStore:
 
     def read(self, record, *, for_validation=False):
         with self.open_verified_bytes(record, for_validation=for_validation) as stream:
-            return stream.read()
+            if os.fstat(stream.fileno()).st_size > self.max_read_bytes:
+                raise SizeLimitError("Use open_verified_bytes for large artifacts")
+            data = stream.read(self.max_read_bytes + 1)
+            if len(data) > self.max_read_bytes:
+                raise SizeLimitError("Read limit exceeded")
+            return data
 
     def decide(self, record, status):
         status = ArtifactStatus(status)

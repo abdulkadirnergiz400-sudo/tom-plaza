@@ -14,6 +14,16 @@ Karşılaştırma tabanı `04dbbd2`. İlk çalıştırmada 142 unittest testi ge
 
 ## Artifact Store sözleşmesi
 
+Varsayılan yazma sınırı 256 MiB (max_artifact_bytes), read() sınırı 8 MiB (max_read_bytes).
+Her ikisi pozitif tam sayı olarak bayt cinsinden ayarlanır. Sınır aşımında SizeLimitError oluşur.
+Metin boyutu satır sonları normalleştirilip UTF-8 kodlandıktan sonra ölçülür.
+Büyük girdiler için ikili akış, büyük çıktılar için open_verified_bytes ile parçalı okuma kullanın.
+
+Depo yolu, SQLite yan dosyaları ve içerik yollarındaki sembolik bağlantılar ve Windows
+reparse noktaları reddedilir. Yol denetimi ile dosya işlemi arasında başka bir süreç
+dizini değiştirebilir. Depo ve üst dizinleri yalnız güvenilir kullanıcıların yazabileceği
+bir konumda tutun. Bu kontroller işletim sistemi erişim izinlerinin yerini tutmaz.
+
 ArtifactStore(root) için güvenilir yerel bir çalışma dizini seçin. data/tom_core.db ve artifacts/ bu kökün altında oluşur. Her üretim yeni bir id alır. content_hash yalnızca baytları adresler. inputs üretim kimliklerini tutar. Metin için str, ham içerik için bytes veya açık ikili akış verin. Büyük dosyalarda open_verified_bytes kullanın.
 
 write_atomic her kaydı DRAFT oluşturur. read yalnız VERIFIED içerik döndürür. Güvenilir doğrulayıcı read(id, for_validation=True) ile taslağı okuyup decide ile tek yönlü karar verir. Bu bayrak ve dosya yolu süreç içi yetki sınırı sağlamaz. Güvenilmeyen veriye depo nesnesi, dosya erişimi veya karar yetkisi verilmemelidir. Metadata içine sır yazmayın.
