@@ -1,0 +1,20 @@
+# TOM Plaza — local-first multi-agent orchestration (alpha)
+
+TOM Plaza is an experimental Python project exploring observable, cost-aware and approval-driven AI workflows. Its documented MAS foundation combines capability-based model routing, fallback chains, output validation, consensus strategies, benchmark feedback and local memory.
+
+## Getting started
+The existing Turkish [README](README.md) documents the MAS demo:
+```sh
+python -m pip install -r requirements.txt
+python main.py
+python -m unittest discover -s tests
+```
+Python 3.10+ is documented for the MAS foundation. Optional alpha modules may have additional dependencies. The deterministic mock backend is intended to demonstrate orchestration without paid model access. Ollama and OpenAI-compatible endpoints are documented alternatives. These commands have not been independently rerun for this documentation update.
+
+## Project status
+Early-stage research and development; not production-ready. The repository also contains experimental departmental modules and approval-based operations. No claim of autonomous production operation, security certification, external adoption or guaranteed model quality is made.
+
+## Proposed public core
+Model routing, mock backend, task orchestration, validation, resilience, evaluation and synthetic examples are candidates for a separately reviewed public release. Task-graph and executor capabilities must be checked against the release commit before advertising them. Personal workflows, business data, credentials and private departmental integrations are outside the proposed public scope.
+
+See [release checklist](docs/OPEN_SOURCE_READINESS.md) and [roadmap](docs/OSS_ROADMAP.md). The present repository is private; no open-source license or public release is implied by this document.
