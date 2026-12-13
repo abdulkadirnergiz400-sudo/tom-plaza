@@ -8,3 +8,6 @@
 6. Expand model adapters and observability based on measured needs.
 
 Private business automation, departmental workflows and personal data remain outside Core. This roadmap is a proposal, not a delivery promise or a change to current sprint priorities.
+
+## Demonstration candidate
+Add a synthetic game-development workflow inspired by BOBO: design brief, task decomposition, review, approval and versioned decision record. Implement and test each capability before claiming it works. Do not include actual BOBO story material, assets or proprietary source in the public Core.
