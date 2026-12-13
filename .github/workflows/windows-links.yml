@@ -30,6 +30,8 @@ jobs:
           result = unittest.TextTestRunner(verbosity=2).run(suite)
           if result.testsRun != 2 or result.skipped or not result.wasSuccessful():
               sys.exit("Both real Windows link tests must pass without skips")
+      - name: Install media test dependency
+        run: choco install ffmpeg -y --no-progress
       - name: Run full suite
         if: success() || failure()
         run: python -B -m unittest discover -s tests -v
