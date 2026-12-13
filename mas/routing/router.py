@@ -140,7 +140,7 @@ class Router:
         self.temperature = float(cfg.get("temperature", 0.35))
         self.exploration = float(cfg.get("exploration", 0.08))
         self.breakers = breakers
-        self._rng = random.Random(cfg.get("seed", 42))
+        self._rng = random.Random(cfg.get("seed", 42))  # nosec B311 - reproducible routing exploration
         self.last_scores: dict[str, dict[str, float]] = {}
 
     # -- skor bileşenleri ---------------------------------------------------
