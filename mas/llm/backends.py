@@ -18,11 +18,31 @@ import re
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
 from ..resilience.errors import OutputError, PermanentError, TransientError, classify
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _read_http_json(req, timeout):
+    url = urllib.parse.urlsplit(req.full_url)
+    if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password:
+        raise PermanentError("Invalid model endpoint")
+    if url.scheme == "http" and url.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise PermanentError("Remote model endpoints require HTTPS")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    with opener.open(req, timeout=timeout) as resp:
+        raw = resp.read(4 * 1024 * 1024 + 1)
+    if len(raw) > 4 * 1024 * 1024:
+        raise OutputError("Model response too large")
+    return json.loads(raw.decode("utf-8"))
 
 
 @dataclass
@@ -220,8 +240,7 @@ class OllamaBackend(LLMBackend):
         )
         t0 = time.perf_counter()
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            data = _read_http_json(req, self.timeout)
         except Exception as exc:
             raise classify(exc) from exc
         text = (data.get("message") or {}).get("content", "") or ""
@@ -259,8 +278,7 @@ class OpenAICompatBackend(LLMBackend):
         )
         t0 = time.perf_counter()
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            data = _read_http_json(req, self.timeout)
         except Exception as exc:
             raise classify(exc) from exc
         try:

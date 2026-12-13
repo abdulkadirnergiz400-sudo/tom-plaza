@@ -19,7 +19,7 @@ class LocalVision:
         if not p.is_dir(): raise ValueError('Yerel model gerekli')
         from transformers import Qwen2VLForConditionalGeneration, AutoProcessor
         self.processor=AutoProcessor.from_pretrained(str(p),local_files_only=True,trust_remote_code=False)
-        self.model=Qwen2VLForConditionalGeneration.from_pretrained(str(p),local_files_only=True,trust_remote_code=False).eval()
+        self.model=Qwen2VLForConditionalGeneration.from_pretrained(str(p),local_files_only=True,trust_remote_code=False,use_safetensors=True).eval()
     def __call__(self,frame):
         from PIL import Image
         import torch
