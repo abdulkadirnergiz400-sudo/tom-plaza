@@ -25,7 +25,9 @@ jobs:
       - name: Python static analysis (counts only)
         run: |
           python -m bandit -r . -x ./tests -f json -o "$RUNNER_TEMP/bandit.json" --exit-zero >/dev/null 2>&1
-          python -c 'import json,os,collections; d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"bandit.json"))); print("Severity counts:",dict(collections.Counter(x["issue_severity"] for x in d["results"]))); print("Analysis errors:",len(d["errors"])); print("Rule counts:",dict(collections.Counter((x["test_id"]+":"+x["issue_severity"]) for x in d["results"]))); print("Review locations:",[(x["test_id"],x["filename"],x["line_number"]) for x in d["results"]]); raise SystemExit(bool(d["errors"]) or any(x["issue_severity"]=="HIGH" and x["issue_confidence"]=="HIGH" for x in d["results"]))'
+          python -m bandit -r . -x ./tests --ignore-nosec -f json -o "$RUNNER_TEMP/bandit-raw.json" --exit-zero >/dev/null 2>&1
+          python -c 'import json,os,collections; d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"bandit-raw.json"))); print("Raw severity counts before reviewed exceptions:",dict(collections.Counter(x["issue_severity"] for x in d["results"]))); raise SystemExit(bool(d["errors"]))'
+          python -c 'import json,os,collections; d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"bandit.json"))); print("Severity counts:",dict(collections.Counter(x["issue_severity"] for x in d["results"]))); print("Analysis errors:",len(d["errors"])); print("Rule counts:",dict(collections.Counter((x["test_id"]+":"+x["issue_severity"]) for x in d["results"]))); print("Review locations:",[(x["test_id"],x["filename"],x["line_number"]) for x in d["results"]]); raise SystemExit(bool(d["errors"]) or bool(d["results"]))'
       - name: Audit declared dependencies
         if: always()
         run: python -m pip_audit -r requirements-test.txt
