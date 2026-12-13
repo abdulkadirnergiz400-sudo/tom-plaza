@@ -20,11 +20,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -r requirements-test.txt
       - name: Verify isolated mock demo
         run: python scripts/verify_oss_demo.py
       - name: Verify default configuration is mock-only
         run: python -c "import yaml; c=yaml.safe_load(open('config.yaml', encoding='utf-8')); assert c['models'] and all(m.get('backend') == 'mock' for m in c['models'])"
+      - name: Install media test dependency
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Standalone smoke tests
         run: python tests/test_smoke.py
       - name: Unit tests
