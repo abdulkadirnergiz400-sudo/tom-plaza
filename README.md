@@ -1,3 +1,21 @@
+# TOM Plaza — Local-first multi-agent AI orchestration
+
+**Experimental alpha | Python 3.10+ | Mock-first verification**
+
+TOM Plaza explores capability-aware model routing, bounded fallback, output validation, consensus and benchmark feedback. The repository includes experimental departmental modules; the minimal Core candidate is separately packaged and tested.
+
+[English overview](README.en.md) · [Core validation report](docs/CORE_VALIDATION_REPORT.md) · [CI results](https://github.com/abdulkadirnergiz400-sudo/tom-plaza/actions/runs/49146473019) · [Roadmap](docs/OSS_ROADMAP.md)
+
+```sh
+python -m pip install -r requirements.txt
+python scripts/verify_oss_demo.py
+python tests/test_smoke.py
+```
+
+BOBO Game Studios / Yitik Bobo (Lost Star) is an experimental game-design use case, not a released game. The standalone Core candidate excludes its game assets and departmental code. The repository is publicly visible, but the selected Core files are covered by the scoped [MIT license](LICENSE-CORE) as specified in [LICENSING.md](LICENSING.md). Other files are not covered by this grant. Production security and real-model quality are not certified.
+
+---
+
 # MAS — Çoklu Ajanlı, Uzmanlaşmış, Kendi Kendini Geliştiren Yerel Sistem
 
 > **Bu bir chatbot değil.** Görev odaklı, gözlemlenebilir, hata toleranslı ve

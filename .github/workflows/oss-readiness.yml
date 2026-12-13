@@ -1,0 +1,47 @@
+name: OSS readiness verification
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mock-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -r requirements-test.txt
+      - name: Verify isolated mock demo
+        run: python scripts/verify_oss_demo.py
+      - name: Verify default configuration is mock-only
+        run: python -c "import yaml; c=yaml.safe_load(open('config.yaml', encoding='utf-8')); assert c['models'] and all(m.get('backend') == 'mock' for m in c['models'])"
+      - name: Install media test dependency
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Standalone smoke tests
+        run: python tests/test_smoke.py
+      - name: Unit tests
+        run: python -m unittest discover -s tests
+      - name: Verify standalone Core candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          python scripts/export_core_candidate.py "$work/core.zip"
+          python -m zipfile -e "$work/core.zip" "$work/core"
+          cd "$work/core"
+          python -c 'import hashlib,json,pathlib; m=json.loads(pathlib.Path("CANDIDATE_MANIFEST.json").read_text()); actual={p.as_posix() for p in pathlib.Path(".").rglob("*") if p.is_file()}; assert actual==set(m["files"])|{"CANDIDATE_MANIFEST.json"}; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in m["files"].items()); assert m["status"]=="private-review-only"'
+          python -m venv "$work/venv"
+          "$work/venv/bin/python" -m pip install -r requirements.txt
+          "$work/venv/bin/python" scripts/verify_oss_demo.py
+          "$work/venv/bin/python" tests/test_smoke.py
