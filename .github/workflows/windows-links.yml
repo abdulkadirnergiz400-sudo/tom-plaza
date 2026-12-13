@@ -1,0 +1,37 @@
+name: Windows link tests
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-links:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-test.txt
+      - name: Require both Windows link tests to pass
+        shell: python {0}
+        run: |
+          import os, sys, unittest
+          sys.path.insert(0, os.getcwd())
+          if os.name != "nt":
+              sys.exit("Windows required")
+          names = ["unit.test_artifact_store.StoreTests." + method
+                   for method in ("test_symlink_blob", "test_linked_directories")]
+          sys.path.insert(0, os.path.abspath("tests"))
+          suite = unittest.defaultTestLoader.loadTestsFromNames(names)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if result.testsRun != 2 or result.skipped or not result.wasSuccessful():
+              sys.exit("Both real Windows link tests must pass without skips")
+      - name: Install media test dependency
+        run: choco install ffmpeg -y --no-progress
+      - name: Run full suite
+        if: success() || failure()
+        run: python -B -m unittest discover -s tests -v

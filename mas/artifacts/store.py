@@ -170,6 +170,13 @@ class ArtifactStore:
 
     def write_atomic(self, content, *, kind, producer_task_id, inputs=(), meta=None):
         """Accept text, binary bytes or an open binary stream. Never execute content."""
+        with self.publication(content, kind=kind, producer_task_id=producer_task_id,
+                              inputs=inputs, meta=meta) as (_, item):
+            return item
+
+    @contextmanager
+    def publication(self, content, *, kind, producer_task_id, inputs=(), meta=None):
+        """Allow related DB updates before commit. Do not nest writer contexts."""
         kind = ArtifactKind(kind)
         parents = tuple(inputs)
         if not isinstance(producer_task_id, str) or not producer_task_id.strip():
@@ -208,7 +215,7 @@ class ArtifactStore:
                             ArtifactStatus.DRAFT.value, datetime.now(timezone.utc).isoformat()))
                 db.executemany("INSERT INTO artifact_inputs VALUES (?,?,?)",
                                ((record, i, p) for i, p in enumerate(parents)))
-                return self._get(db, record)
+                yield db, self._get(db, record)
             finally:
                 _check_path(tmp).unlink(missing_ok=True)
 
