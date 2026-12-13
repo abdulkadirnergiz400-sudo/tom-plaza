@@ -1,5 +1,6 @@
 """Local reference intake and rights-gated creative briefs; no scraping or publishing."""
-import hashlib, json, math, sqlite3, subprocess, shutil, time
+import hashlib, json, math, sqlite3, shutil, time
+import subprocess  # nosec B404 - local media probe
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -21,7 +22,7 @@ class Social:
         if not p.is_file() or p.stat().st_size>250*1024**2 or p.suffix.lower() not in ('.mp4','.mov','.webm'): raise ValueError('Yerel video gerekli; üst sınır 250 MiB')
         probe=shutil.which('ffprobe')
         if not probe: raise RuntimeError('ffprobe gerekli')
-        raw=subprocess.run([probe,'-v','error','-protocol_whitelist','file','-show_entries','format=duration:stream=codec_type,width,height','-of','json',str(p.resolve())],capture_output=True,timeout=20,check=True)
+        raw=subprocess.run([str(Path(probe).resolve()),'-v','error','-protocol_whitelist','file','-show_entries','format=duration:stream=codec_type,width,height','-of','json',str(p.resolve())],capture_output=True,timeout=20,check=True,shell=False)  # nosec B603 - fixed ffprobe options and absolute local file
         info=json.loads(raw.stdout); duration=float(info['format']['duration']); video=next((s for s in info['streams'] if s['codec_type']=='video'),None)
         if not video or not math.isfinite(duration) or not 0<duration<=600: raise ValueError('Geçerli video gerekli; en fazla 10 dakika')
         content=p.read_bytes(); ident=hashlib.sha256(content).hexdigest(); dest=self.archive/(ident+p.suffix.lower()); dest.write_bytes(content)

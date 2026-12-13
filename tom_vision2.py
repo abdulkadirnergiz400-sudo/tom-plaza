@@ -1,5 +1,6 @@
 """Local-only optional inference; outputs are hypotheses, never publishing approval."""
-import json, math, shutil, subprocess, tempfile
+import json, math, shutil, tempfile, hashlib
+import subprocess  # nosec B404 - local audio extraction
 from pathlib import Path
 from tom_vision import inspect
 
@@ -18,8 +19,8 @@ class LocalVision:
         p=Path(model_dir).resolve()
         if not p.is_dir(): raise ValueError('Yerel model gerekli')
         from transformers import Qwen2VLForConditionalGeneration, AutoProcessor
-        self.processor=AutoProcessor.from_pretrained(str(p),local_files_only=True,trust_remote_code=False)
-        self.model=Qwen2VLForConditionalGeneration.from_pretrained(str(p),local_files_only=True,trust_remote_code=False,use_safetensors=True).eval()
+        self.processor=AutoProcessor.from_pretrained(str(p),local_files_only=True,trust_remote_code=False)  # nosec B615 - trusted local directory, no remote revision
+        self.model=Qwen2VLForConditionalGeneration.from_pretrained(str(p),local_files_only=True,trust_remote_code=False,use_safetensors=True).eval()  # nosec B615 - trusted local safetensors, no remote revision
     def __call__(self,frame):
         from PIL import Image
         import torch
@@ -44,10 +45,14 @@ def analyze(social,project,ident,output,vision=None,speech=None):
                 report['errors'].append('vision:'+type(e).__name__); break
     if speech:
         try:
-            p=social.archive/social.get(project,ident)['file']
+            p=(social.archive/social.get(project,ident)['file']).resolve()
+            if p.parent!=Path(social.archive).resolve() or not p.is_file() or p.stat().st_size>250*1024**2 or hashlib.sha256(p.read_bytes()).hexdigest()!=ident:
+                raise ValueError('Reference integrity check failed')
+            ff=shutil.which('ffmpeg')
+            if not ff: raise RuntimeError('FFmpeg required')
             with tempfile.TemporaryDirectory() as tmp:
                 audio=Path(tmp)/'audio.wav'
-                subprocess.run([shutil.which('ffmpeg'),'-nostdin','-v','error','-protocol_whitelist','file','-i',str(p),'-vn','-ac','1','-ar','16000','-t','600',str(audio)],check=True,capture_output=True,timeout=120)
+                subprocess.run([str(Path(ff).resolve()),'-nostdin','-v','error','-protocol_whitelist','file','-i',str(p),'-vn','-ac','1','-ar','16000','-t','600',str(audio)],check=True,capture_output=True,timeout=120,shell=False)  # nosec B603 - fixed local audio extraction from verified archive
                 segments=speech(audio)
                 for s in segments:
                     a,b=float(s['start']),float(s['end'])

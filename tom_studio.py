@@ -1,5 +1,6 @@
 """Offline storyboard preview renderer. No generative model or publishing."""
-import hashlib,json,math,subprocess,shutil,tempfile
+import hashlib,json,math,shutil,tempfile
+import subprocess  # nosec B404 - local preview renderer
 from pathlib import Path
 
 def render_preview(plan, images, output, approved=False):
@@ -19,7 +20,7 @@ def render_preview(plan, images, output, approved=False):
     ff=shutil.which('ffmpeg')
     if not ff: raise RuntimeError('FFmpeg gerekli')
     def run(args):
-        subprocess.run([ff,'-nostdin','-v','error','-y',*args],check=True,timeout=120,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+        subprocess.run([str(Path(ff).resolve()),'-nostdin','-v','error','-y',*args],check=True,timeout=120,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,shell=False)  # nosec B603 - fixed ffmpeg options and validated paths
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         root=Path(tmp)
         for i,(src,d) in enumerate(zip(images,durations)):
@@ -27,6 +28,6 @@ def render_preview(plan, images, output, approved=False):
             if src.suffix.lower() not in ('.png','.jpg','.jpeg') or not src.is_file() or src.stat().st_size>20*1024*1024: raise ValueError('Yerel PNG/JPEG gerekli')
             run(['-protocol_whitelist','file,pipe','-f','image2','-loop','1','-framerate','24','-i',str(src),'-t',str(d),'-vf','scale=540:960:force_original_aspect_ratio=decrease,pad=540:960:(ow-iw)/2:(oh-ih)/2,setsar=1','-an','-c:v','libx264','-threads','2','-pix_fmt','yuv420p',str(root/f'{i}.mp4')])
         manifest=root/'list.txt'; manifest.write_text(''.join(f"file '{i}.mp4'\n" for i in range(len(scenes))),encoding='ascii')
-        final=root/'preview.mp4'; run(['-f','concat','-safe','1','-i',str(manifest),'-c','copy',str(final)])
+        final=root/'preview.mp4'; run(['-protocol_whitelist','file','-f','concat','-safe','1','-i',str(manifest),'-c','copy',str(final)])
         with output.open('xb') as dst,final.open('rb') as src: shutil.copyfileobj(src,dst)
     return {'path':str(output),'plan_id':ident,'status':'preview_only','publish_allowed':False,'sha256':hashlib.sha256(output.read_bytes()).hexdigest()}

@@ -2,7 +2,9 @@
 Never prints matching text, filenames or credentials in public CI logs.
 """
 import re
-import subprocess
+import subprocess  # nosec B404 - local Git inspection only
+import shutil
+from pathlib import Path
 
 PATTERNS = (
     re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
@@ -10,7 +12,10 @@ PATTERNS = (
     re.compile(rb"\b[0-9]{5,20}:[A-Za-z0-9_-]{30,100}\b"),
 )
 def git(*args):
-    return subprocess.check_output(["git", *args])
+    executable = shutil.which("git")
+    if not executable:
+        raise RuntimeError("Git required")
+    return subprocess.check_output([str(Path(executable).resolve()), *args], shell=False, timeout=60)  # nosec B603 - fixed Git operations and object IDs
 
 def main():
     objects = {line.split(b" ", 1)[0] for line in git("rev-list", "--objects", "--all").splitlines()}
