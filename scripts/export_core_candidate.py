@@ -3,7 +3,8 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import subprocess
+import subprocess  # nosec B404 - local Git export only
+import shutil
 import tempfile
 import zipfile
 
@@ -23,7 +24,10 @@ FILES = (
     "scripts/verify_oss_demo.py", "tests/test_smoke.py",
 )
 def git(*args):
-    return subprocess.check_output(["git", "-C", str(ROOT), *args])
+    executable = shutil.which("git")
+    if not executable:
+        raise RuntimeError("Git required")
+    return subprocess.check_output([str(Path(executable).resolve()), "-C", str(ROOT), *args], shell=False, timeout=60)  # nosec B603 - fixed Git commands and tracked allowlist
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
