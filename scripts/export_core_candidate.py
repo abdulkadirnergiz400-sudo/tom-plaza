@@ -39,7 +39,7 @@ def main():
         if not record.startswith("100644 blob ") and not record.startswith("100755 blob "):
             raise ValueError(f"Missing or nonregular tracked file: {name}")
         payload[name] = git("show", f"{commit}:{name}")
-    payload["requirements.txt"] = b"pyyaml>=6.0\n"
+    payload["requirements.txt"] = b"PyYAML==6.0.4\n"
     payload["README.md"] = b"# TOM Plaza Core v0.1.0-alpha candidate\n\nPRIVATE REVIEW ONLY. No license or publication approval yet.\n\nInstall: python -m pip install -r requirements.txt\nVerify: python scripts/verify_oss_demo.py\nSmoke: python tests/test_smoke.py\n\nMock workflows only; no semantic quality or security assurance. BOBO is a private game-development use case; its assets and code are excluded.\n"
     manifest = {"status": "private-review-only", "source_commit": commit,
                 "files": {name: hashlib.sha256(data).hexdigest() for name, data in sorted(payload.items())}}
