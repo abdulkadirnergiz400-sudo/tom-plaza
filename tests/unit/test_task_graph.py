@@ -10,6 +10,39 @@ from mas.tasks import (Task, TaskGraph, TaskStatus as S, CycleError,
 
 
 class GraphTests(unittest.TestCase):
+    def test_persisted_parameter_integrity(self):
+        task = self.graph.add_task(Task("job", params={"limit": 1}))
+        with closing(sqlite3.connect(self.store.db)) as db, db:
+            db.execute("UPDATE tasks SET params='{}' WHERE id=?", (task.id,))
+        with self.assertRaises(IntegrityError):
+            self.graph.transition(task.id, S.RUNNING)
+
+    def test_missing_edge_cannot_unblock_task(self):
+        root = self.graph.add_task(Task("root"))
+        child = self.graph.add_task(Task("child"), [root.id])
+        with closing(sqlite3.connect(self.store.db)) as db, db:
+            db.execute("DELETE FROM task_edges WHERE task_id=?", (child.id,))
+        with self.assertRaises(IntegrityError):
+            self.graph.ready_tasks()
+
+    def test_streamed_input_policy(self):
+        from mas.artifacts import SizeLimitError
+        self.store.max_read_bytes = 2
+        source = self.graph.import_input(b"abcd", kind="indexed_text")
+        validator = self.graph.add_task(Task("validate", (source.id,)))
+        consumer = self.graph.add_task(Task("consume", (source.id,)))
+        with self.assertRaises(SizeLimitError):
+            self.graph.read_input(validator.id, 0)
+        with self.assertRaises(PermissionError):
+            self.graph.open_input(consumer.id, 0)
+        with self.assertRaises(KeyError):
+            self.other.open_input(validator.id, 0)
+        with self.graph.open_input(validator.id, 0) as stream:
+            self.assertEqual(stream.read(2), b"ab")
+        self.store.decide(source.id, "verified")
+        with self.graph.open_input(consumer.id, 0) as stream:
+            self.assertEqual(stream.read(2), b"ab")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

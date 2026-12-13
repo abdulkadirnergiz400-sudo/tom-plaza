@@ -127,13 +127,21 @@ class TaskGraph:
                             ON t.id=e.depends_on WHERE e.task_id=? ORDER BY t.id""",
                           (ident,)).fetchall()
         status = S(r["status"])
+        if _hash(r["params"]) != r["params_hash"]:
+            raise IntegrityError(f"Invalid persisted parameters: {ident}")
+        params = json.loads(r["params"])
         inputs = tuple(json.loads(r["inputs"]))
+        parents = tuple(d[0] for d in deps)
+        expected = self._identity(r["kind"], params, inputs, parents,
+                                  bool(r["requires_approval"]), r["max_retries"])
+        if expected != ident:
+            raise IntegrityError(f"Task definition does not match its ID: {ident}")
         if status == S.PENDING and (any(d[1] != S.SUCCEEDED.value for d in deps)
                                     or not self._allowed(db, r["kind"], inputs)):
             status = S.BLOCKED
-        return TaskRecord(kind=r["kind"], inputs=inputs, params=json.loads(r["params"]),
+        return TaskRecord(kind=r["kind"], inputs=inputs, params=params,
                           requires_approval=bool(r["requires_approval"]), max_retries=r["max_retries"],
-                          id=ident, dependencies=tuple(d[0] for d in deps), status=status,
+                          id=ident, dependencies=parents, status=status,
                           retries=r["retries"], output_id=r["output_id"])
 
     def get(self, ident):
@@ -162,6 +170,9 @@ class TaskGraph:
                 result[name] = self._add(db, specs[name][0], [result[p].id for p in edges[name]])
         return result
 
+    def _identity(self, kind, params, inputs, dependencies, approval, retries):
+        return _hash(_json([*self.scope, kind, params, inputs, dependencies, approval, retries]))
+
     def _add(self, db, task, depends_on):
         _name(task.kind)
         if not isinstance(task.params, dict) or type(task.requires_approval) is not bool:
@@ -180,8 +191,7 @@ class TaskGraph:
                               (*self.scope, parent)).fetchone():
                 raise UnknownDependencyError(parent)
         approval = task.requires_approval or task.kind in ("scout.fetch", "deliver")
-        key = _hash(_json([*self.scope, task.kind, json.loads(params), inputs, deps,
-                           approval, task.max_retries]))
+        key = self._identity(task.kind, json.loads(params), inputs, deps, approval, task.max_retries)
         # Immutable nodes can only reference existing nodes. Batch aliases are
         # checked independently before they are resolved to content-based IDs.
         db.execute("""INSERT INTO tasks(id,project,version,kind,inputs,params,params_hash,
@@ -199,11 +209,20 @@ class TaskGraph:
             return replace(record, reused=True)
         return record
 
-    def read_input(self, ident, index):
+    def _input(self, ident, index):
         task = self.get(ident)
         if task.status == S.BLOCKED:
             raise PermissionError("Blocked task")
-        return self.store.read(task.inputs[index], for_validation=task.kind == "validate")
+        return task.inputs[index], task.kind == "validate"
+
+    def read_input(self, ident, index):
+        record, validation = self._input(ident, index)
+        return self.store.read(record, for_validation=validation)
+
+    def open_input(self, ident, index):
+        """Stream a scoped input under the same policy as read_input()."""
+        record, validation = self._input(ident, index)
+        return self.store.open_verified_bytes(record, for_validation=validation)
 
     def transition(self, ident, target, *, approved=False):
         """Explicit state changes. INTERRUPTED is never retried automatically."""

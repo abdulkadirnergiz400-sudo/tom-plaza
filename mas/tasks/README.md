@@ -23,6 +23,8 @@ Bu arayüz kimlik doğrulama, onay kaydı veya araç yetkilendirmesi sağlamaz.
   üretim kimlikleri, sıralanmış benzersiz bağımlılık kimlikleri, onay gereksinimi
   ve tekrar bütçesinin SHA-256 değeridir. Girdilerin sırası anlamlıdır.
   Parametreler SQLite içinde açık JSON olarak saklanır. Sır yerine referans verin.
+  Kayıt okunurken parametre özeti ve bağımlılıklar dahil görev kimliği yeniden
+  doğrulanır. Tutarsızlık durumunda IntegrityError oluşur.
 - add_task mevcut kimlikleri kabul eder. add_batch yerel adları önce döngü
   kontrolünden geçirir ve tek işlemde ekler. Kenarlar değiştirilemez.
 - Yeniden ekleme durumu sıfırlamaz. Başarı halinde reused=True ve output_id
@@ -34,6 +36,8 @@ Bu arayüz kimlik doğrulama, onay kaydı veya araç yetkilendirmesi sağlamaz.
   kendiliğinden sahiplenilmez. Aynı projede sürümler arası girdi paylaşılabilir.
   İzolasyon graf API'si düzeyindedir. Doğrudan SQLite veya ArtifactStore
   erişimini güvenilmeyen çağıranlara açmayın.
+- Büyük girdileri `with graph.open_input(task_id, index) as stream:` ile
+  parçalar halinde okuyun. Proje ve taslak kuralları read_input ile aynıdır.
 
 ## Durumlar
 
