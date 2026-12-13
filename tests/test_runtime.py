@@ -24,4 +24,9 @@ class Tests(unittest.TestCase):
     def test_duplicate(self):
         self.r.plan(self.id,Fake(),True)
         with self.assertRaises(RuntimeError): self.r.plan(self.id,Fake(),True)
+    def test_save_rejects_unknown_fields(self):
+        before=self.r.get(self.id)
+        with self.assertRaises(ValueError): self.r.save(self.id, calls=99)
+        with self.assertRaises(ValueError): self.r.save(self.id)
+        self.assertEqual(self.r.get(self.id),before)
 if __name__=='__main__': unittest.main()
