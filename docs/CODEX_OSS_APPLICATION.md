@@ -14,3 +14,6 @@ Codex would support test coverage, documentation, code review, reproducibility a
 Actual public repository URL, approved open-source license, exact release commit, current CI results, reproducible demo, and genuine adoption/contribution metrics if available. Do not invent stars, users or downloads. No application has been submitted.
 
 Official form: https://openai.com/form/codex-for-oss/
+
+## Practical use case: Yitik Bobo (Lost Star)
+We are developing an independent game concept alongside TOM Plaza. Its BOBO Game Studios alpha documents game-design decisions in a local versioned archive. This motivates reusable orchestration for creative and software projects: organizing requirements, reviewing proposed changes and preserving decision provenance. We intend to demonstrate these patterns with synthetic examples in the public Core, while keeping the game's original IP private. The game is not presented as released, and its adoption is not claimed as evidence of Core adoption.
