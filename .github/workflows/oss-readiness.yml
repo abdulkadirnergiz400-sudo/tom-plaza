@@ -31,3 +31,17 @@ jobs:
         run: python tests/test_smoke.py
       - name: Unit tests
         run: python -m unittest discover -s tests
+      - name: Verify standalone Core candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          python scripts/export_core_candidate.py "$work/core.zip"
+          python -m zipfile -e "$work/core.zip" "$work/core"
+          cd "$work/core"
+          python -c 'import hashlib,json,pathlib; m=json.loads(pathlib.Path("CANDIDATE_MANIFEST.json").read_text()); actual={p.as_posix() for p in pathlib.Path(".").rglob("*") if p.is_file()}; assert actual==set(m["files"])|{"CANDIDATE_MANIFEST.json"}; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in m["files"].items()); assert m["status"]=="private-review-only"'
+          python -m venv "$work/venv"
+          "$work/venv/bin/python" -m pip install -r requirements.txt
+          "$work/venv/bin/python" scripts/verify_oss_demo.py
+          "$work/venv/bin/python" tests/test_smoke.py
