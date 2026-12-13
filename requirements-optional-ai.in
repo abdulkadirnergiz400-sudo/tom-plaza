@@ -1,0 +1,6 @@
+# Optional local inference dependencies; resolve and audit before installation.
+transformers
+torch
+faster-whisper
+safetensors
+Pillow
