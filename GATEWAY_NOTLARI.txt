@@ -1,0 +1,5 @@
+TOM 2.0 Gateway Alpha. CANLI_BASLAT.bat gerçek bağlantı, BASLAT.bat simülasyon.
+Anahtar yalnızca işlem ortamında tutulur. Her görev için açık onay gerekir.
+Ücretsiz model listesi geçmiş denemelere dayanır; sağlayıcı fiyatı doğrulanmamıştır.
+Belirsiz kullanım veya HTTP hatasında canlı çağrılar kesilir. Görev başına 3 çağrı.
+Canlı bağlantı ve Windows kurulumu test edilmedi. Arayüz, araştırma ve otonomi bu pakette yok.

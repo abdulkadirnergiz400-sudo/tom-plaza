@@ -1,0 +1,1 @@
+Research alpha: GitHub ve Crossref salt okunur bağlayıcıları, açık ağ onayı, araç bütçesi, SQLite WAL kaynak kaydı, alıntı varlığı kontrolü. Canlı ağ test edilmedi. Semantik doğrulama, MCP, Runtime/Planner entegrasyonu ve tam ajan sözleşmeleri sonraki aşama. Harici veri talimat olarak çalıştırılmaz. Testler sahte yanıt kullanır.

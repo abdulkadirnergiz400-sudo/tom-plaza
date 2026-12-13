@@ -1,0 +1,103 @@
+# ============================================================
+# MAS — Çoklu Ajanlı Yerel Sistem yapılandırması
+# Tüm maliyetler 1.000 token başına USD (yerel modellerde 0).
+# ============================================================
+
+system:
+  name: "TOM Core 2.0-alpha"
+  max_calls: 6
+  max_ensemble: 3          # eşzamanlı aday sayısı üst sınırı
+  decision: auto           # auto | single | ensemble
+  confidence_threshold: 0.78
+  judge: local-14b         # anlaşmazlıkta hakem olarak kullanılacak model
+  seed: 42                 # yönlendirme örnekleme tekrarlanabilirliği için
+
+router:
+  weights:
+    capability: 0.40       # yetkinlik eşleşmesi
+    quality: 0.30          # benchmark'tan gelen kalite skoru (EMA)
+    cost: 0.15             # maliyet etkinliği
+    latency: 0.10          # gecikme etkinliği
+    health: 0.05           # devre kesici durumu
+  temperature: 0        # softmax sıcaklığı (yönlendirme yumuşaklığı)
+  exploration: 0        # keşif oranı: %8 olasılıkla rastgele model
+
+resilience:
+  max_attempts: 3          # model başına yeniden deneme
+  base_delay: 0.15         # üstel geri çekilme tabanı (sn)
+  max_delay: 1.5
+  jitter: 0.30
+  circuit_failure_threshold: 3   # üst üste bu kadar başarısızlık → OPEN
+  circuit_reset_timeout: 20.0    # OPEN → HALF_OPEN geçiş süresi (sn)
+  half_open_probes: 1
+
+memory:
+  working_char_budget: 2400     # çalışan bellek bağlam bütçesi (karakter)
+  episodic_db: "data/episodes.db"
+  recall_top_k: 4
+  similarity_threshold: 0.30    # ders/episod geri çağırımı minimum benzerlik
+
+benchmark:
+  baseline_file: "data/baseline.json"
+  regression_epsilon: 0.05      # başarı oranındaki izin verilen düşüş
+  ema_alpha: 0.40               # kalite skoru güncelleme katsayısı
+
+# ------------------------------------------------------------
+# Modeller: backend türü + yetkinlikler + maliyet/gecikme profili
+# ------------------------------------------------------------
+models:
+  - id: local-tiny
+    backend: mock
+    skill: 0.30            # mock beceri olasılığı (gerçek modellerde yok)
+    fail_rate: 0.0
+    latency_ms: 40
+    capabilities: [genel, sınıflandırma]
+    cost_in: 0.0
+    cost_out: 0.0
+    context: 8192
+    benchmark: true
+
+  - id: local-7b
+    backend: mock
+    skill: 0.62
+    fail_rate: 0.15        # ara sıra geçici hata → yeniden deneme demo'su
+    latency_ms: 90
+    capabilities: [genel, sınıflandırma, özet, analiz]
+    cost_in: 0.0
+    cost_out: 0.0
+    context: 8192
+    benchmark: true
+
+  - id: local-14b
+    backend: mock
+    skill: 0.88
+    fail_rate: 0.0
+    latency_ms: 170
+    capabilities: [genel, sınıflandırma, özet, kod, analiz, yaratıcı]
+    cost_in: 0.0
+    cost_out: 0.0
+    context: 16384
+    benchmark: true
+
+  - id: cloud-mini
+    backend: mock
+    skill: 0.72
+    fail_rate: 0.0
+    latency_ms: 130
+    capabilities: [genel, sınıflandırma, özet, kod, analiz, yaratıcı]
+    cost_in: 0.15          # ücretli API — router maliyet bileşenini cezalandırır
+    cost_out: 0.60
+    context: 32768
+    benchmark: true
+
+  - id: local-broken
+    backend: mock
+    skill: 0.50
+    enabled: false
+    fail_rate: 1.0         # bilinçli olarak bozuk: devre kesici demosu
+    latency_ms: 30
+    capabilities: [genel]
+    cost_in: 0.0
+    cost_out: 0.0
+    context: 4096
+    benchmark: false       # benchmarka alınmaz

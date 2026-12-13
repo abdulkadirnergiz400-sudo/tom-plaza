@@ -1,0 +1,122 @@
+"""Local desktop UI; no network or model calls."""
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, simpledialog
+import threading
+import queue
+import json
+from tom_activation import Activation
+from pathlib import Path
+from tom_ceo import CEO
+from tom_nexus import Nexus
+from tom_academy import Academy, DEPARTMENTS as BOOK_DEPTS
+from tom_connect import DEPARTMENTS
+import sqlite3
+from contextlib import closing
+
+BG='#101116'; PANEL='#191b23'; FG='#eeeef2'; ACC='#ff872d'; MUTED='#a0a4b2'
+STATES={'pending':'Onay bekliyor','approved':'Onaylandı','rejected':'Reddedildi','running':'Çalışıyor','completed':'Tamamlandı','failed':'Başarısız'}
+class Desk:
+    def __init__(self,path):
+        self.ceo=CEO(path,1); self.nexus=Nexus(path,1); self.ceo.initialize(1); self.academy=Academy(Path(path)/'academy.db'); self.activation=Activation(self.nexus)
+    def suggest(self,text): return self.ceo.suggest(1,text)
+    def submit(self,text,depts): return self.ceo.assign(1,text,depts)
+    def tasks(self): return self.ceo.ops.briefing(1)['tasks']
+    def decide(self,i,yes): return self.ceo.ops.decide(1,i,yes)
+    def books(self):
+        with closing(sqlite3.connect(self.academy.path)) as c: return c.execute('SELECT project,title,department FROM books ORDER BY title').fetchall()
+
+class Plaza:
+    def __init__(self,root,desk):
+        self.root=root; self.d=desk; self.busy=False; root.title('TOM PLAZA • Alpha'); root.geometry('1280x780'); root.minsize(950,620); root.configure(bg=BG)
+        style=ttk.Style(); style.theme_use('clam'); style.configure('Treeview',background=PANEL,fieldbackground=PANEL,foreground=FG,rowheight=32); style.configure('Treeview.Heading',background='#292c36',foreground=FG); style.configure('TCombobox',fieldbackground=FG)
+        self.label(root,'◆  TOM PLAZA     /     GENEL MÜDÜRLÜK',22,ACC).pack(anchor='w',padx=24,pady=18)
+        body=tk.Frame(root,bg=BG); body.pack(fill='both',expand=True,padx=16,pady=(0,16))
+        left=tk.Frame(body,bg=PANEL,width=210); left.pack(side='left',fill='y'); left.pack_propagate(False)
+        self.center=tk.Frame(body,bg=BG); self.center.pack(side='left',fill='both',expand=True,padx=16)
+        right=tk.Frame(body,bg=PANEL,width=245); right.pack(side='right',fill='y'); right.pack_propagate(False)
+        self.label(left,'PLAZA / KATLAR',11,MUTED).pack(anchor='w',padx=12,pady=12)
+        for title,fn in [('Zemin  ·  TOM sohbet',self.chat),('11  ·  Görevler ve onaylar',self.tasks),('15  ·  Academy',self.books),('B2  ·  Personel',self.staff),('B2  ·  Sistem ve bağlantılar',self.system)]: self.button(left,title,fn).pack(fill='x',padx=8,pady=3)
+        for floor,key in [('14','bobo'),('13','capital'),('10','scout'),('9','commerce'),('7','media'),('4','digital'),('6','ede')]: self.button(left,f'{floor}  ·  {DEPARTMENTS[key]}',lambda k=key:self.tasks(k)).pack(fill='x',padx=8,pady=3)
+        self.label(right,'GERÇEK FAALİYETLER',11,ACC).pack(anchor='w',padx=12,pady=12)
+        self.activity=tk.Label(right,bg=PANEL,fg=FG,justify='left',anchor='nw',wraplength=220,font=('Segoe UI',10)); self.activity.pack(fill='both',expand=True,padx=12)
+        self.chat(); self.refresh()
+    def label(self,p,t,size=12,color=FG): return tk.Label(p,text=t,bg=p.cget('bg'),fg=color,font=('Segoe UI',size,'bold'),wraplength=700,justify='left')
+    def button(self,p,t,fn): return tk.Button(p,text=t,command=fn,bg='#292c36',fg=FG,activebackground=ACC,activeforeground=BG,relief='flat',padx=10,pady=8,anchor='w')
+    def clear(self,title):
+        for w in self.center.winfo_children(): w.destroy()
+        self.label(self.center,title,22).pack(anchor='w',pady=(8,18))
+    def refresh(self):
+        rows=self.d.tasks(); self.activity.config(text='\n\n'.join(f'#{i} · {DEPARTMENTS.get(dep,dep)}\n{STATES.get(s,s)}\n{g[:75]}' for i,dep,g,s in rows[:8]) or 'Henüz kayıtlı görev yok.'); self.root.after(2500,self.refresh)
+    def chat(self):
+        self.clear('TOM ile konuş'); self.label(self.center,'Görev asistanı • Onaylı görevler için canlı model bağlantısı',11,MUTED).pack(anchor='w')
+        self.log=tk.Text(self.center,bg=PANEL,fg=FG,wrap='word',relief='flat',font=('Segoe UI',12),padx=18,pady=18); self.log.pack(fill='both',expand=True,pady=12); self.log.insert('end','TOM: Bugün hangi departmanla çalışmak istersin?\n'); self.log.config(state='disabled')
+        self.input=tk.Text(self.center,height=4,bg=PANEL,fg=FG,insertbackground=FG,wrap='word',font=('Segoe UI',12)); self.input.pack(fill='x')
+        self.button(self.center,'Görevi hazırla  →',self.send).pack(anchor='e',pady=8)
+    def send(self):
+        goal=self.input.get('1.0','end').strip()
+        try: suggestion=self.d.suggest(goal)
+        except ValueError: return messagebox.showerror('Görev','1–1500 karakter gir.')
+        dialog=tk.Toplevel(self.root); dialog.title('Departman seç'); dialog.configure(bg=PANEL); dialog.transient(self.root); dialog.grab_set(); choices={}
+        for k,v in DEPARTMENTS.items():
+            choices[k]=tk.BooleanVar(value=k in suggestion['departments']); tk.Checkbutton(dialog,text=v,variable=choices[k],bg=PANEL,fg=FG,selectcolor=BG,activebackground=PANEL,activeforeground=FG).pack(anchor='w',padx=20)
+        def save():
+            selected=[k for k,v in choices.items() if v.get()]
+            if not selected: return messagebox.showerror('Görev','Departman seç.',parent=dialog)
+            ids=self.d.submit(goal,selected); dialog.destroy(); self.log.config(state='normal'); self.log.insert('end',f'\nSen: {goal}\nTOM: Görev {ids} onay kuyruğuna kaydedildi. Henüz yürütülmedi.\n'); self.log.config(state='disabled'); self.log.see('end'); self.input.delete('1.0','end')
+        self.button(dialog,'Kuyruğa kaydet',save).pack(pady=12)
+    def table(self,columns,rows):
+        tree=ttk.Treeview(self.center,columns=columns,show='headings');
+        for col in columns: tree.heading(col,text=col); tree.column(col,width=110)
+        for row in rows: tree.insert('','end',values=row)
+        tree.pack(fill='both',expand=True); return tree
+    def tasks(self,dep=None):
+        self.clear(DEPARTMENTS.get(dep,'Görevler ve onaylar')); tree=self.table(('No','Departman','Görev','Durum'),[(i,DEPARTMENTS.get(d,d),g,STATES.get(s,s)) for i,d,g,s in self.d.tasks() if dep is None or d==dep]); tree.column('Görev',width=300)
+        def decide(yes):
+            if not tree.selection(): return
+            i=int(tree.item(tree.selection()[0],'values')[0]); changed=self.d.decide(i,yes); messagebox.showinfo('Onay','Durum güncellendi; yürütme başlatılmadı.' if changed else 'Görev artık onay beklemiyor.'); self.tasks(dep)
+        self.button(self.center,'Seçili görevi onayla',lambda:decide(True)).pack(anchor='w',pady=5); self.button(self.center,'Seçili görevi reddet',lambda:decide(False)).pack(anchor='w')
+        def selected():
+            return int(tree.item(tree.selection()[0],'values')[0]) if tree.selection() else None
+        def show_result():
+            i=selected()
+            if i is None: return
+            r=self.d.activation.result(1,i)
+            win=tk.Toplevel(self.root); win.title('Görev sonucu'); t=tk.Text(win,wrap='word',width=90,height=30); t.pack(fill='both',expand=True); t.insert('end',json.dumps(r,ensure_ascii=False,indent=2) if r else 'Henüz sonuç yok.'); t.config(state='disabled')
+        def execute():
+            i=selected()
+            if i is None or self.busy: return
+            row=next((r for r in self.d.tasks() if r[0]==i),None)
+            if not row or row[3]!='approved': return messagebox.showerror('Görev','Önce görevi onayla.')
+            scout=row[1]=='scout'
+            if not messagebox.askyesno('Ağ onayı','Görev metni '+('GitHub aramasına' if scout else 'yerel FreeLLMAPI üzerinden model sağlayıcısına')+' gönderilecek. Ücretsiz erişim doğrulanmadı. Devam?'): return
+            key='' if scout else simpledialog.askstring('Yerel API','FreeLLMAPI anahtarı (saklanmaz):',show='*')
+            if not scout and not key: return
+            books=False if scout else messagebox.askyesno('Academy','İlgili default proje kitap alıntılarını da model sağlayıcısına göndermeye izin veriyor musun?')
+            self.busy=True; q=queue.Queue()
+            def work():
+                try: q.put(self.d.activation.run(1,i,approved=True,key=key,use_books=books))
+                except Exception as e: q.put({'state':'failed','error':type(e).__name__})
+            def poll():
+                try: r=q.get_nowait()
+                except queue.Empty: return self.root.after(200,poll)
+                self.busy=False; messagebox.showinfo('Görev',str(r.get('state'))+' — Sonuçlar görev ekranında.'); self.tasks(dep)
+            threading.Thread(target=work,daemon=False).start(); self.root.after(200,poll)
+        self.button(self.center,'Onaylı görevi çalıştır',execute).pack(anchor='w',pady=5)
+        self.button(self.center,'Görev sonucunu aç',show_result).pack(anchor='w')
+    def books(self):
+        self.clear('Academy / Kütüphane'); dep=ttk.Combobox(self.center,values=sorted(BOOK_DEPTS),state='readonly'); dep.set('management'); dep.pack(anchor='w'); project=tk.Entry(self.center); project.insert(0,'default'); project.pack(anchor='w',pady=5)
+        def upload():
+            path=filedialog.askopenfilename(filetypes=[('Kitaplar','*.pdf *.epub *.txt')]);
+            if not path or not messagebox.askyesno('Kaynak','Güvendiğin bu dosyayı yerel arşive ekle?'): return
+            try: self.d.academy.ingest(path,project.get(),dep.get(),approved=True); self.books()
+            except Exception as e: messagebox.showerror('Kitap',str(e))
+        self.button(self.center,'Kitap yükle',upload).pack(anchor='w',pady=5); query=tk.Entry(self.center); query.pack(fill='x');
+        def search():
+            results=self.d.academy.search(project.get(),dep.get(),query.get()); win=tk.Toplevel(self.root); win.title('Kaynak sonuçları'); text=tk.Text(win,wrap='word',width=90,height=30); text.pack(fill='both',expand=True); text.insert('end','\n\n'.join(f"{r['title']} — {r['location']}\n{r['body']}" for r in results) or 'Sonuç yok.'); text.config(state='disabled')
+        self.button(self.center,'Kaynaklarda ara',search).pack(anchor='w',pady=5); self.table(('Proje','Kitap','Departman'),self.d.books())
+    def staff(self):
+        self.clear('Personel sicili'); self.table(('Kimlik','Departman','Yetenek','Durum'),self.d.nexus.staff(1)); self.label(self.center,'Kayıtlı personel gösterilir. Harici ajan kurulumu henüz bağlı değil.',10,MUTED).pack(anchor='w')
+    def system(self):
+        self.clear('Sistem ve bağlantılar'); r=self.d.nexus.resources(1); self.label(self.center,f"CPU iş parçacığı: {r['cpu_threads']}\nBoş disk: {r['disk_free_bytes']/1024**3:.1f} GB\nEş zamanlı görev sınırı: 1\nRAM / VRAM: ölçülmüyor\nModel, Telegram ve sosyal hesaplar: bağlı değil",13).pack(anchor='w')
+if __name__=='__main__':
+    root=tk.Tk(); Plaza(root,Desk(Path.home()/'.tom_plaza')); root.mainloop()

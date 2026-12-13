@@ -1,0 +1,7 @@
+TOM Core 2.0-alpha — geliştirme paketi, son kullanıcı ürünü değil.
+BASLAT.bat simülasyon demosunu çalıştırır; gerekirse PyYAML indirir.
+Varsayılan modeller mock; gerçek API bağlantısı yok. Model maliyetleri yapılandırmaya dayanır, sağlayıcı fiyat garantisi değildir.
+Görev başına 6 çağrı (retry ve hakem dahil), sıfır olmayan tanımlı maliyetler engellenir. Benchmark her vaka/model için ayrı bütçe kullanır. Tek süreç, eşzamanlı kullanım desteklenmez.
+Test: özgün 5/5, ek 6/6, demo başarılı (Linux). Windows test edilmedi.
+Eski demo veritabanları dağıtıma dahil edilmedi. Yeni veriler data altında oluşur.
+README özgün MAS tasarımını anlatır; yeni davranışlar için bu not geçerlidir.
