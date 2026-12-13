@@ -2,6 +2,7 @@
 import graphlib
 import hashlib
 import json
+import re
 from contextlib import contextmanager
 from dataclasses import replace
 
@@ -30,6 +31,50 @@ CREATE TABLE IF NOT EXISTS task_artifacts (
     id TEXT PRIMARY KEY REFERENCES artifacts(id), project TEXT NOT NULL
 );
 """
+
+
+MAX_PARAMS_BYTES = 65536
+MAX_INPUTS = 256
+MAX_KIND_BYTES = 128
+
+
+def _params(value):
+    # Bound traversal before sorting keys or encoding a large nested object.
+    remaining = MAX_PARAMS_BYTES
+
+    def visit(node, depth):
+        nonlocal remaining
+        remaining -= 1
+        if depth > 32 or remaining < 0:
+            raise ValueError("Parameters too large or deeply nested")
+        if type(node) is str:
+            if len(node) > remaining + 1:
+                raise ValueError("Parameter string too long")
+            remaining -= len(node)
+        elif type(node) in (list, dict):
+            if len(node) > remaining:
+                raise ValueError("Too many parameters")
+            if type(node) is dict:
+                for key, child in node.items():
+                    if type(key) is not str:
+                        raise ValueError("Expected JSON string keys")
+                    visit(key, depth + 1)
+                    visit(child, depth + 1)
+            else:
+                for child in node:
+                    visit(child, depth + 1)
+        elif node is not None and type(node) not in (bool, int, float):
+            raise ValueError("Expected JSON parameters")
+        elif type(node) is int:
+            if node.bit_length() > 4096:
+                raise ValueError("Integer too large")
+            remaining -= len(str(node)) - 1
+
+    visit(value, 0)
+    encoded = _json(value)
+    if len(encoded.encode("utf-8")) > MAX_PARAMS_BYTES:
+        raise ValueError("Parameter JSON exceeds byte limit")
+    return encoded
 
 
 def _json(value):
@@ -65,8 +110,11 @@ class TaskGraph:
     def __init__(self, store, project, app_version):
         self.store = store
         self.scope = (_name(project), _name(app_version))
-        with store._connection() as db:
-            db.executescript(_SCHEMA)
+        # executescript implicitly commits the transaction opened by _write.
+        with store._write() as db:
+            for sql in _SCHEMA.split(";"):
+                if sql.strip():
+                    db.execute(sql)
 
     @contextmanager
     def _snapshot(self):
@@ -123,7 +171,7 @@ class TaskGraph:
                        (*self.scope, ident)).fetchone()
         if not r:
             raise KeyError(ident)
-        deps = db.execute("""SELECT t.id,t.status FROM task_edges e JOIN tasks t
+        deps = db.execute("""SELECT t.id,t.status,t.output_id FROM task_edges e JOIN tasks t
                             ON t.id=e.depends_on WHERE e.task_id=? ORDER BY t.id""",
                           (ident,)).fetchall()
         status = S(r["status"])
@@ -136,9 +184,13 @@ class TaskGraph:
                                   bool(r["requires_approval"]), r["max_retries"])
         if expected != ident:
             raise IntegrityError(f"Task definition does not match its ID: {ident}")
-        if status == S.PENDING and (any(d[1] != S.SUCCEEDED.value for d in deps)
-                                    or not self._allowed(db, r["kind"], inputs)):
-            status = S.BLOCKED
+        if status == S.PENDING:
+            # A draft may only cross an edge as a declared validation input.
+            if (any(d["status"] != S.SUCCEEDED.value or not d["output_id"] for d in deps)
+                    or not self._allowed(db, r["kind"], inputs)
+                    or not self._allowed(db, None, [d["output_id"] for d in deps
+                                                    if d["output_id"] not in inputs])):
+                status = S.BLOCKED
         return TaskRecord(kind=r["kind"], inputs=inputs, params=params,
                           requires_approval=bool(r["requires_approval"]), max_retries=r["max_retries"],
                           id=ident, dependencies=parents, status=status,
@@ -174,14 +226,18 @@ class TaskGraph:
         return _hash(_json([*self.scope, kind, params, inputs, dependencies, approval, retries]))
 
     def _add(self, db, task, depends_on):
-        _name(task.kind)
+        if (type(task.kind) is not str or len(task.kind) > MAX_KIND_BYTES
+                or not re.fullmatch(r"[a-z][a-z0-9_.-]*", task.kind)):
+            raise ValueError("Invalid task kind")
+        if (type(task.inputs) not in (tuple, list) or len(task.inputs) > MAX_INPUTS
+                or any(type(i) is not str or not re.fullmatch(r"[0-9a-f]{32}", i)
+                       for i in task.inputs)):
+            raise ValueError("Invalid artifact inputs")
         if not isinstance(task.params, dict) or type(task.requires_approval) is not bool:
             raise TypeError("Invalid parameters or approval flag")
         if type(task.max_retries) is not int or task.max_retries < 0:
             raise ValueError("Invalid retry limit")
-        params = _json(task.params)
-        if json.loads(params) != task.params:
-            raise ValueError("Parameters must round-trip through JSON")
+        params = _params(task.params)
         inputs = tuple(task.inputs)
         for ident in inputs:
             self._artifact(db, ident)
@@ -211,8 +267,8 @@ class TaskGraph:
 
     def _input(self, ident, index):
         task = self.get(ident)
-        if task.status == S.BLOCKED:
-            raise PermissionError("Blocked task")
+        if task.status != S.RUNNING:
+            raise PermissionError("Input access requires RUNNING")
         return task.inputs[index], task.kind == "validate"
 
     def read_input(self, ident, index):
@@ -221,19 +277,27 @@ class TaskGraph:
 
     def open_input(self, ident, index):
         """Stream a scoped input under the same policy as read_input()."""
+        self._input(ident, index)
+        return self._open_running(ident, index)
+
+    @contextmanager
+    def _open_running(self, ident, index):
         record, validation = self._input(ident, index)
-        return self.store.open_verified_bytes(record, for_validation=validation)
+        with self.store.open_verified_bytes(record, for_validation=validation) as stream:
+            yield stream
 
     def transition(self, ident, target, *, approved=False):
-        """Explicit state changes. INTERRUPTED is never retried automatically."""
+        """Caller-supplied approval is never trusted. No approval provider in Sprint 02."""
         target = S(target)
+        if approved is not False:
+            raise InvalidTransition("Caller approval is not an authorization record")
         with self.store._write() as db:
             task = self._record(db, ident)
             start = S.AWAITING_APPROVAL if task.requires_approval else S.RUNNING
             allowed = {
                 S.BLOCKED: {S.CANCELLED},
                 S.PENDING: {start, S.CANCELLED},
-                S.AWAITING_APPROVAL: {S.CANCELLED, S.RUNNING} if approved is True else {S.CANCELLED},
+                S.AWAITING_APPROVAL: {S.CANCELLED},
                 S.RUNNING: {S.FAILED, S.INTERRUPTED, S.CANCELLED},
                 S.INTERRUPTED: {S.FAILED, S.CANCELLED},
                 S.FAILED: {S.PENDING} if task.retries < task.max_retries else set(),

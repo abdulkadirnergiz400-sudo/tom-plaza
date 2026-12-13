@@ -13,9 +13,24 @@ print(graph.ready_tasks())
 
 Graf kod çalıştırmaz. ready_tasks() bağımlılıkları ve girdi koşulları sağlanmış
 adayları derinlik ve kimlik sırasıyla verir. Onay gereken aday önce
-AWAITING_APPROVAL durumuna geçer. RUNNING için güvenilir çağıran açıkça
-approved=True vermelidir. scout.fetch ve deliver her zaman onay ister.
-Bu arayüz kimlik doğrulama, onay kaydı veya araç yetkilendirmesi sağlamaz.
+AWAITING_APPROVAL durumuna geçer. scout.fetch ve deliver her zaman onay ister.
+Sprint 02'de onay bekleyen görev yalnızca iptal edilebilir. approved=True reddedilir.
+
+**Sprint 03 için zorunlu engel:** Proje, görev kimliği ve deneme numarasına bağlı
+kalıcı onay kaydı ile onay verenin yetkisi doğrulanmadan RUNNING geçişini açmayın.
+Doğrudan depoya erişebilen uygulama kodu güven sınırı içindedir. Graf API'si
+tek başına kullanıcı kimliği doğrulamaz veya araç erişimi sağlamaz.
+
+Görev türü en fazla 128 ASCII karakterdir ve küçük harfle başlar. Devamında
+küçük harf, rakam, nokta, alt çizgi ve tire kullanılabilir. En fazla 256 girdi
+kimliği (32 küçük onaltılık karakter) ve 64 KiB kanonik UTF-8 JSON parametresi
+kabul edilir. Parametrelerin iç içe geçme derinliği en fazla 32'dir.
+
+read_input ve open_input yalnız RUNNING durumunda erişim verir. Akış açılırken
+durum tekrar kontrol edilir. Önceden açılmış akışları çağıran kapatmalıdır.
+SUCCEEDED üretimi bildirir. Bağımlı görevin ilerlemesi için çıktı VERIFIED
+olmalıdır. Yalnız validate açıkça girdi olarak bildirdiği DRAFT çıktıyı okuyabilir.
+REJECTED çıktı, yalnızca bağımlılık kenarı üzerinden bağlı görevleri de engeller.
 
 ## Kayıt ve tekrar
 

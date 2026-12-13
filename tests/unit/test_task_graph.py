@@ -10,6 +10,83 @@ from mas.tasks import (Task, TaskGraph, TaskStatus as S, CycleError,
 
 
 class GraphTests(unittest.TestCase):
+    def test_untrusted_approval_cannot_unlock(self):
+        for kind in ("deliver", "scout.fetch", "custom"):
+            task = self.graph.add_task(Task(kind, requires_approval=kind == "custom"))
+            self.graph.transition(task.id, S.AWAITING_APPROVAL)
+            for flag in (True, False, 1, "approved"):
+                with self.assertRaises(InvalidTransition):
+                    self.graph.transition(task.id, S.RUNNING, approved=flag)
+            self.assertEqual(self.graph.get(task.id).status, S.AWAITING_APPROVAL)
+
+    def test_non_running_input_access(self):
+        source = self.graph.import_input("payload", kind="indexed_text")
+        self.store.decide(source.id, "verified")
+        for status in (S.PENDING, S.AWAITING_APPROVAL, S.FAILED, S.CANCELLED,
+                       S.INTERRUPTED, S.SUCCEEDED):
+            task = self.graph.add_task(Task("job", (source.id,), {"case": status.value},
+                                            requires_approval=status == S.AWAITING_APPROVAL))
+            if status == S.SUCCEEDED:
+                self.finish(task)
+            elif status in (S.FAILED, S.INTERRUPTED):
+                self.graph.transition(task.id, S.RUNNING)
+                self.graph.transition(task.id, status)
+            elif status != S.PENDING:
+                self.graph.transition(task.id, status)
+            for access in (self.graph.read_input, self.graph.open_input):
+                with self.subTest(status=status, access=access), self.assertRaises(PermissionError):
+                    access(task.id, 0)
+
+    def test_deferred_open_after_cancellation(self):
+        source = self.graph.import_input("text", kind="indexed_text")
+        task = self.graph.add_task(Task("validate", (source.id,)))
+        self.graph.transition(task.id, S.RUNNING)
+        handle = self.graph.open_input(task.id, 0)
+        self.graph.transition(task.id, S.CANCELLED)
+        with self.assertRaises(PermissionError), handle:
+            self.fail("cancelled task opened a stream")
+
+    def test_rejected_parent_blocks_dependency_only_edges(self):
+        parent = self.graph.add_task(Task("produce"))
+        draft = self.finish(parent)
+        jobs = [self.graph.add_task(task, [parent.id]) for task in
+                (Task("consume"), Task("consume", (draft.id,)), Task("validate"))]
+        self.assertTrue(all(job.status == S.BLOCKED for job in jobs))
+        self.store.decide(draft.id, "rejected")
+        self.assertEqual(self.graph.get(parent.id).status, S.SUCCEEDED)
+        for job in jobs:
+            self.assertEqual(self.graph.get(job.id).status, S.BLOCKED)
+            with self.assertRaises(InvalidTransition):
+                self.graph.transition(job.id, S.RUNNING)
+
+    def test_concurrent_schema_creation(self):
+        from threading import Barrier
+        with tempfile.TemporaryDirectory() as root:
+            store = ArtifactStore(root)
+            start = Barrier(6)
+
+            def create(i):
+                start.wait(timeout=15)
+                graph = TaskGraph(store, "shared", "1")
+                return graph.add_task(Task("local", params={"i": i})).id
+
+            with ThreadPoolExecutor(6) as pool:
+                ids = list(pool.map(create, range(6)))
+            self.assertEqual(TaskGraph(store, "shared", "1").topological_order(), sorted(ids))
+
+    def test_malformed_and_oversized_task_fields(self):
+        deep = {}
+        for _ in range(35):
+            deep = {"x": deep}
+        for task in (Task("x" * 129), Task(" deliver"), Task("scout.fetch\x00"),
+                     Task("x", "a" * 32), Task("x", ("invalid",)), Task("x", (None,)),
+                     Task("x", ("a" * 32,) * 257), Task("x", params={"k": "ü" * 32768}),
+                     Task("x", params={"bad": b"bytes"}), Task("x", params=deep)):
+            with self.assertRaises(ValueError):
+                self.graph.add_task(task)
+        self.assertEqual(self.graph.topological_order(), [])
+        self.graph.add_task(Task("x" * 128, params={"k": "a" * 65528}))
+
     def test_persisted_parameter_integrity(self):
         task = self.graph.add_task(Task("job", params={"limit": 1}))
         with closing(sqlite3.connect(self.store.db)) as db, db:
@@ -31,6 +108,7 @@ class GraphTests(unittest.TestCase):
         source = self.graph.import_input(b"abcd", kind="indexed_text")
         validator = self.graph.add_task(Task("validate", (source.id,)))
         consumer = self.graph.add_task(Task("consume", (source.id,)))
+        self.graph.transition(validator.id, S.RUNNING)
         with self.assertRaises(SizeLimitError):
             self.graph.read_input(validator.id, 0)
         with self.assertRaises(PermissionError):
@@ -40,6 +118,7 @@ class GraphTests(unittest.TestCase):
         with self.graph.open_input(validator.id, 0) as stream:
             self.assertEqual(stream.read(2), b"ab")
         self.store.decide(source.id, "verified")
+        self.graph.transition(consumer.id, S.RUNNING)
         with self.graph.open_input(consumer.id, 0) as stream:
             self.assertEqual(stream.read(2), b"ab")
 
@@ -100,7 +179,7 @@ class GraphTests(unittest.TestCase):
 
     def test_batch_rollback(self):
         with self.assertRaises(KeyError):
-            self.graph.add_batch({"a": (Task("a"), []), "b": (Task("b", ("bad",)), ["a"])})
+            self.graph.add_batch({"a": (Task("a"), []), "b": (Task("b", ("0" * 32,)), ["a"])})
         self.assertEqual(self.graph.topological_order(), [])
 
     def test_topology_and_failure_propagation(self):
@@ -111,7 +190,7 @@ class GraphTests(unittest.TestCase):
         roots = sorted([a.id, b.id])
         self.assertEqual(self.graph.topological_order(), roots + [y.id, z.id])
         self.assertEqual([r.id for r in self.graph.ready_tasks()], roots)
-        self.finish(a)
+        self.store.decide(self.finish(a).id, "verified")
         self.graph.transition(b.id, S.RUNNING)
         self.graph.transition(b.id, S.FAILED)
         self.assertEqual(self.graph.ready_tasks(), [])
@@ -120,7 +199,7 @@ class GraphTests(unittest.TestCase):
             with self.assertRaises(InvalidTransition):
                 self.graph.transition(node.id, S.RUNNING)
         self.graph.transition(b.id, S.PENDING)
-        self.finish(b)
+        self.store.decide(self.finish(b).id, "verified")
         self.assertEqual([r.id for r in self.graph.ready_tasks()], [y.id])
 
     def test_draft_verified_and_lineage(self):
@@ -130,14 +209,17 @@ class GraphTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.graph.read_input(task.id, 0)
         self.store.decide(source.id, "verified")
+        self.graph.transition(task.id, S.RUNNING)
         self.assertEqual(self.graph.read_input(task.id, 0), b"text")
-        draft = self.finish(task)
+        draft = self.graph.complete(task.id, "result", kind="summary_draft")
         self.assertEqual(draft.inputs, (source.id,))
         validator = self.graph.add_task(Task("validate", (draft.id,)), [task.id])
         self.assertEqual(validator.status, S.PENDING)
+        self.graph.transition(validator.id, S.RUNNING)
+        waiting = self.graph.add_task(Task("validate", (draft.id,), {"pass": 2}), [task.id])
         self.assertEqual(self.graph.read_input(validator.id, 0), b"result")
         self.store.decide(draft.id, "rejected")
-        self.assertEqual(self.graph.get(validator.id).status, S.BLOCKED)
+        self.assertEqual(self.graph.get(waiting.id).status, S.BLOCKED)
         with self.assertRaises(PermissionError):
             self.graph.read_input(validator.id, 0)
 
@@ -148,7 +230,11 @@ class GraphTests(unittest.TestCase):
         self.graph.transition(task.id, S.AWAITING_APPROVAL)
         with self.assertRaises(InvalidTransition):
             self.graph.transition(task.id, S.RUNNING)
-        self.graph.transition(task.id, S.RUNNING, approved=True)
+        with self.assertRaises(InvalidTransition):
+            self.graph.transition(task.id, S.RUNNING, approved=True)
+        self.graph.transition(task.id, S.CANCELLED)
+        task = self.graph.add_task(Task("local"))
+        self.graph.transition(task.id, S.RUNNING)
         self.graph.transition(task.id, S.INTERRUPTED)
         self.assertEqual(self.graph.ready_tasks(), [])
         with self.assertRaises(InvalidTransition):
