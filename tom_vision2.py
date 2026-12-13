@@ -4,10 +4,78 @@ import subprocess  # nosec B404 - local audio extraction
 from pathlib import Path
 from tom_vision import inspect
 
+def verify_model_directory(model_dir, *, manifest_path, manifest_sha256, kind):
+    """Verify an independently reviewed manifest before loading local model files.
+
+    The manifest digest must come from a trusted external record, not the model
+    directory itself. This validates identity/integrity, not model behavior.
+    The operator must prevent concurrent writes during verification and loading.
+    """
+    import hmac
+    import re
+    root=Path(model_dir)
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError('Trusted local model directory required')
+    root=root.resolve()
+    manifest=Path(manifest_path).resolve()
+    if manifest==root or root in manifest.parents:
+        raise ValueError('Manifest must be stored outside the model directory')
+    if not isinstance(manifest_sha256,str) or not re.fullmatch(r'[0-9a-f]{64}',manifest_sha256):
+        raise ValueError('Trusted manifest SHA-256 required')
+    with manifest.open('rb') as stream:
+        raw=stream.read(1024*1024+1)
+    if len(raw)>1024*1024 or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(),manifest_sha256):
+        raise ValueError('Manifest integrity check failed')
+    record=json.loads(raw)
+    if not isinstance(record,dict) or record.get('kind')!=kind:
+        raise ValueError('Model kind mismatch')
+    for key in ('source','revision','license','reviewed_by'):
+        if not isinstance(record.get(key),str) or not record[key].strip():
+            raise ValueError('Model provenance metadata required')
+    if not re.fullmatch(r'[0-9a-f]{40,64}',record['revision']):
+        raise ValueError('Immutable source revision required')
+    if record['license'] not in ('MIT','Apache-2.0','BSD-3-Clause'):
+        raise ValueError('License not on reviewed allowlist')
+    expected=record.get('files')
+    if not isinstance(expected,dict) or not 1<=len(expected)<=4096:
+        raise ValueError('Invalid model manifest file inventory')
+    actual=set()
+    allowed={'.json','.txt','.model','.tiktoken','.md','.safetensors'}
+    if kind=='speech':
+        allowed.add('.bin')
+    for path in root.rglob('*'):
+        if path.is_symlink():
+            raise ValueError('Model symlinks are not allowed')
+        if path.is_dir():
+            continue
+        name=path.relative_to(root).as_posix()
+        if not path.is_file() or (path.suffix.lower() not in allowed and path.name not in ('LICENSE','NOTICE')):
+            raise ValueError('Unapproved model file type')
+        if name not in expected or not isinstance(expected[name],str) or not re.fullmatch(r'[0-9a-f]{64}',expected[name]):
+            raise ValueError('Unlisted model file')
+        with path.open('rb') as stream:
+            digest=hashlib.file_digest(stream,'sha256').hexdigest() if hasattr(hashlib,'file_digest') else _stream_digest(stream)
+        if not hmac.compare_digest(digest,expected[name]):
+            raise ValueError('Model file hash mismatch')
+        actual.add(name)
+    if actual!=set(expected):
+        raise ValueError('Model file inventory mismatch')
+    if kind=='vision' and not any(x.endswith('.safetensors') for x in actual):
+        raise ValueError('Safetensors weights required')
+    if kind=='speech' and 'model.bin' not in actual:
+        raise ValueError('CTranslate2 model.bin required')
+    return root
+
+def _stream_digest(stream):
+    digest=hashlib.sha256()
+    for block in iter(lambda: stream.read(1024*1024),b''):
+        digest.update(block)
+    return digest.hexdigest()
+
+
 class LocalSpeech:
-    def __init__(self, model_dir):
-        p=Path(model_dir).resolve()
-        if not p.is_dir(): raise ValueError('Yerel model gerekli')
+    def __init__(self, model_dir, *, manifest_path, manifest_sha256):
+        p=verify_model_directory(model_dir,manifest_path=manifest_path,manifest_sha256=manifest_sha256,kind='speech')
         from faster_whisper import WhisperModel
         self.model=WhisperModel(str(p),device='cpu',compute_type='int8',local_files_only=True)
     def __call__(self,audio):
@@ -15,9 +83,8 @@ class LocalSpeech:
         return [{'start':s.start,'end':s.end,'text':s.text} for s in segments]
 
 class LocalVision:
-    def __init__(self,model_dir):
-        p=Path(model_dir).resolve()
-        if not p.is_dir(): raise ValueError('Yerel model gerekli')
+    def __init__(self,model_dir, *, manifest_path, manifest_sha256):
+        p=verify_model_directory(model_dir,manifest_path=manifest_path,manifest_sha256=manifest_sha256,kind='vision')
         from transformers import Qwen2VLForConditionalGeneration, AutoProcessor
         self.processor=AutoProcessor.from_pretrained(str(p),local_files_only=True,trust_remote_code=False)  # nosec B615 - trusted local directory, no remote revision
         self.model=Qwen2VLForConditionalGeneration.from_pretrained(str(p),local_files_only=True,trust_remote_code=False,use_safetensors=True).eval()  # nosec B615 - trusted local safetensors, no remote revision
