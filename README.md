@@ -12,7 +12,7 @@ python scripts/verify_oss_demo.py
 python tests/test_smoke.py
 ```
 
-BOBO Game Studios / Yitik Bobo (Lost Star) is an experimental game-design use case, not a released game. The standalone Core candidate excludes its game assets and departmental code. The repository is publicly visible, but an open-source license has not yet been adopted; public visibility alone does not grant reuse rights. Production security and real-model quality are not certified.
+BOBO Game Studios / Yitik Bobo (Lost Star) is an experimental game-design use case, not a released game. The standalone Core candidate excludes its game assets and departmental code. The repository is publicly visible, but the selected Core files are covered by the scoped [MIT license](LICENSE-CORE) as specified in [LICENSING.md](LICENSING.md). Other files are not covered by this grant. Production security and real-model quality are not certified.
 
 ---
 
