@@ -59,6 +59,39 @@ class GraphTests(unittest.TestCase):
             with self.assertRaises(InvalidTransition):
                 self.graph.transition(job.id, S.RUNNING)
 
+    def test_validator_cannot_bypass_rejected_second_parent(self):
+        first = self.graph.add_task(Task("first"))
+        second = self.graph.add_task(Task("second"))
+        draft = self.finish(first)
+        other = self.finish(second)
+        # Identical bytes do not share a validation decision.
+        self.assertEqual(draft.content_hash, other.content_hash)
+        job = self.graph.add_task(Task("validate", (draft.id,)), [first.id, second.id])
+        self.assertEqual(job.status, S.BLOCKED)
+        self.store.decide(draft.id, "verified")
+        self.store.decide(other.id, "rejected")
+        reopened = TaskGraph(self.store, "alpha", "1")
+        self.assertEqual(reopened.ready_tasks(), [])
+        with self.assertRaises(InvalidTransition):
+            reopened.transition(job.id, S.RUNNING)
+
+    def test_rejection_revokes_deferred_validation_stream(self):
+        parent = self.graph.add_task(Task("produce"))
+        draft = self.finish(parent)
+        job = self.graph.add_task(Task("validate", (draft.id,)), [parent.id])
+        self.graph.transition(job.id, S.RUNNING)
+        handle = self.graph.open_input(job.id, 0)
+        self.store.decide(draft.id, "rejected")
+        with self.assertRaises(PermissionError), handle:
+            self.fail("rejected draft opened")
+
+    def test_parameter_encoding_limits(self):
+        for value in ("a" * 65529, "ü" * 32765, "\n" * 32765,
+                      float("nan"), float("inf"), 1 << 4096, {1: "bad key"}):
+            with self.subTest(kind=type(value)), self.assertRaises(ValueError):
+                self.graph.add_task(Task("job", params={"k": value}))
+        self.assertEqual(self.graph.topological_order(), [])
+
     def test_concurrent_schema_creation(self):
         from threading import Barrier
         with tempfile.TemporaryDirectory() as root:
