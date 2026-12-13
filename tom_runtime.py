@@ -30,9 +30,14 @@ class Runtime:
         with closing(self.connect()) as c,c:
             if not c.execute('UPDATE jobs SET calls=calls+1 WHERE id=? AND calls<3 AND state IN ("PLANLANIYOR","ÇALIŞIYOR")',(id,)).rowcount: raise RuntimeError('Bütçe doldu veya görev durduruldu')
     def save(self,id,**kw):
-        assert set(kw)<= {'plan','state','results','error'}
+        allowed = {'plan', 'state', 'results', 'error'}
+        if not kw or not set(kw) <= allowed:
+            raise ValueError('Invalid job update fields')
         with closing(self.connect()) as c,c:
-            c.execute('UPDATE jobs SET '+','.join(k+'=?' for k in kw)+' WHERE id=?',(*kw.values(),id))
+            if 'plan' in kw: c.execute('UPDATE jobs SET plan=? WHERE id=?', (kw['plan'], id))
+            if 'state' in kw: c.execute('UPDATE jobs SET state=? WHERE id=?', (kw['state'], id))
+            if 'results' in kw: c.execute('UPDATE jobs SET results=? WHERE id=?', (kw['results'], id))
+            if 'error' in kw: c.execute('UPDATE jobs SET error=? WHERE id=?', (kw['error'], id))
     def planner(self,id,gateway):
         runtime=self
         class Metered(Planner):
