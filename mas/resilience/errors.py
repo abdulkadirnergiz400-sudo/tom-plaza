@@ -179,7 +179,7 @@ class RetryPolicy:
         self.base_delay = base_delay
         self.max_delay = max_delay
         self.jitter = jitter
-        self._rng = rng or random.Random()
+        self._rng = rng or random.Random()  # nosec B311 - retry jitter only
 
     def run(self, fn: Callable[[], T], on_retry: Callable[[int, MASError, float], None] | None = None) -> T:
         last: MASError | None = None
