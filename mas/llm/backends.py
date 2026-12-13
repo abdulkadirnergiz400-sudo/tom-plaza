@@ -107,7 +107,7 @@ class MockBackend(LLMBackend):
         t0 = time.perf_counter()
         time.sleep(self.latency_ms / 1000.0)
         self._counter += 1
-        rng = random.Random(f"{model_id}:{self._counter}")
+        rng = random.Random(f"{model_id}:{self._counter}")  # nosec B311 - deterministic mock only, not secrets
         if rng.random() < self.fail_rate:
             raise TransientError(f"mock: enjekte edilen geçici hata ({model_id})")
         prompt = messages[-1]["content"]
