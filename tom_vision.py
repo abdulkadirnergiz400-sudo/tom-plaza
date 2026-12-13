@@ -1,5 +1,6 @@
 """Offline technical video analysis, not semantic interpretation."""
-import hashlib, math, subprocess, shutil, tempfile, json
+import hashlib, math, shutil, tempfile, json
+import subprocess  # nosec B404 - local media analysis
 from pathlib import Path
 
 def inspect(social, project, ident, output):
@@ -14,7 +15,7 @@ def inspect(social, project, ident, output):
     root=Path(output).resolve(); root.mkdir(parents=True,exist_ok=True)
     folder=Path(tempfile.mkdtemp(prefix='vision-',dir=root))
     def run(args):
-        return subprocess.run([ff,'-nostdin','-v','error','-protocol_whitelist','file','-threads','1','-i',str(p),*args],capture_output=True,check=True,timeout=120).stdout
+        return subprocess.run([str(Path(ff).resolve()),'-nostdin','-v','error','-protocol_whitelist','file','-threads','1','-i',str(p),*args],capture_output=True,check=True,timeout=120,shell=False).stdout  # nosec B603 - fixed ffmpeg arguments and verified archive file
     # Uniform grayscale samples, bounded to 600 frames; differences are only cut candidates.
     raw=run(['-an','-vf','fps=1,scale=64:64,format=gray','-frames:v','600','-f','rawvideo','-'])
     frames=[raw[i:i+4096] for i in range(0,len(raw),4096) if len(raw[i:i+4096])==4096]
