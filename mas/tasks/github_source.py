@@ -140,8 +140,10 @@ class GitHub:
 
 
 def _public(client):
+    from tom_scout import Scout
     data = client.get("metadata")
     if (data.get("private") is not False or data.get("visibility") != "public"
+            or not Scout.candidate_name(data.get("full_name"))
             or data["full_name"].lower() != client.slug.lower()):
         raise PermissionError("Public repository required")
     return data

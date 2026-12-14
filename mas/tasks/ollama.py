@@ -91,7 +91,7 @@ def _http(host, path, payload, deadline):
 def choices(scan, docs):
     # Project fresh enums only. Never include values, paths, hashes or free text.
     codes = ["scope"]
-    if scan["p0"]:
+    if scan.get("p0") or scan.get("manual"):
         codes.append("risk")
     if docs["license"] != "sample_mit":
         codes.append("rights")
