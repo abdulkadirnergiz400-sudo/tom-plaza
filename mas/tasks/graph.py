@@ -30,6 +30,22 @@ CREATE TABLE IF NOT EXISTS task_edges (
 CREATE TABLE IF NOT EXISTS task_artifacts (
     id TEXT PRIMARY KEY REFERENCES artifacts(id), project TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS execution_claims (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id), owner TEXT NOT NULL,
+    attempt INTEGER NOT NULL, replayable INTEGER NOT NULL,
+    started TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS operator_decisions (
+    project TEXT NOT NULL, version TEXT NOT NULL, task_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL, operator_hash TEXT NOT NULL, decision TEXT NOT NULL,
+    decided TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(project, version, task_id, attempt),
+    FOREIGN KEY(project, version, task_id) REFERENCES tasks(project, version, id)
+);
+CREATE TABLE IF NOT EXISTS execution_events (
+    seq INTEGER PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+    attempt INTEGER NOT NULL, event TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -166,7 +182,7 @@ class TaskGraph:
                 return False
         return True
 
-    def _record(self, db, ident):
+    def _record(self, db, ident, *, check_waiting=False):
         r = db.execute("SELECT * FROM tasks WHERE project=? AND version=? AND id=?",
                        (*self.scope, ident)).fetchone()
         if not r:
@@ -184,7 +200,7 @@ class TaskGraph:
                                   bool(r["requires_approval"]), r["max_retries"])
         if expected != ident:
             raise IntegrityError(f"Task definition does not match its ID: {ident}")
-        if status == S.PENDING:
+        if status == S.PENDING or (check_waiting and status == S.AWAITING_APPROVAL):
             # A draft may only cross an edge as a declared validation input.
             if (any(d["status"] != S.SUCCEEDED.value or not d["output_id"] for d in deps)
                     or not self._allowed(db, r["kind"], inputs)
@@ -287,12 +303,14 @@ class TaskGraph:
             yield stream
 
     def transition(self, ident, target, *, approved=False):
-        """Caller-supplied approval is never trusted. No approval provider in Sprint 02."""
+        """Approval transitions are reserved for the operator gate."""
         target = S(target)
         if approved is not False:
             raise InvalidTransition("Caller approval is not an authorization record")
         with self.store._write() as db:
             task = self._record(db, ident)
+            if db.execute("SELECT 1 FROM execution_claims WHERE task_id=?", (ident,)).fetchone():
+                raise InvalidTransition("Executor owns task")
             start = S.AWAITING_APPROVAL if task.requires_approval else S.RUNNING
             allowed = {
                 S.BLOCKED: {S.CANCELLED},
@@ -312,15 +330,36 @@ class TaskGraph:
 
     def complete(self, ident, content, *, kind, meta=None):
         """Publish a draft and mark success together, without running any task."""
+        return self._publish(ident, content, kind=kind, meta=meta)
+
+    def _publish(self, ident, content, *, kind, meta=None, owner=None, decision=None):
         task = self.get(ident)
         if task.status != S.RUNNING:
             raise InvalidTransition(task.status)
         with self.store.publication(content, kind=kind, producer_task_id=ident,
                                     inputs=task.inputs, meta=meta) as (db, item):
             current = self._record(db, ident)
+            claim = db.execute("SELECT owner FROM execution_claims WHERE task_id=?", (ident,)).fetchone()
+            if (claim[0] if claim else None) != owner:
+                raise InvalidTransition("Executor ownership changed")
             if current.status != S.RUNNING or not self._allowed(db, task.kind, task.inputs):
                 raise InvalidTransition("Task or inputs changed")
             self._bind(db, item)
+            if decision is not None:
+                if current.kind != "validate" or len(current.inputs) != 1 or not claim:
+                    raise InvalidTransition("Unexpected validation decision")
+                if db.execute("UPDATE artifacts SET status=? WHERE id=? AND status='draft'",
+                              (decision.value, current.inputs[0])).rowcount != 1:
+                    raise InvalidTransition("Expected a draft")
+                self._event(db, current, decision.value)
             db.execute("""UPDATE tasks SET status=?,output_id=?,updated_at=CURRENT_TIMESTAMP
                           WHERE id=?""", (S.SUCCEEDED.value, item.id, ident))
+            if claim:
+                db.execute("DELETE FROM execution_claims WHERE task_id=?", (ident,))
+                self._event(db, current, "succeeded")
             return item
+
+    @staticmethod
+    def _event(db, task, event):
+        db.execute("INSERT INTO execution_events(task_id,attempt,event) VALUES (?,?,?)",
+                   (task.id, task.retries + 1, event))

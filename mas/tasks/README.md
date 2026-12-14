@@ -1,4 +1,45 @@
-# Sprint 02 — kalıcı görev grafı
+# Sprint 03 — görev grafı, yürütme ve kesinti kurtarma
+
+Çevrimdışı örnek için depo kökünde `python -m mas.tasks.demo` çalıştırın.
+Örnek her çağrıda yeni bir geçici dizin oluşturur. Sabit kaynağı doğrular,
+büyük harfe dönüştürür ve taslağı beklenen içerikle karşılaştırır. Terminalde
+gösterilen hedefi kontrol edin. APPROVE veya REJECT ile birlikte ekrandaki
+kodu yazın. Onaylanan teslimat yalnız yeni bir delivery.txt dosyası oluşturur.
+Örnek dizinini inceleme için saklar. Canlı ağ veya model çağrısı yoktur.
+
+## Güven sınırı
+
+TaskExecutor yalnız uygulamanın verdiği Handler eşlemesini kullanır. Python
+işlevleri güvenilir kod olmalıdır. Bu bir işletim sistemi sandbox'ı değildir.
+İşlevlerin ağ, süre ve bellek sınırlarını kayıt sırasında denetleyin. Varsayılan
+olarak işlevler onay gerektirir. Yalnız yan etkisiz ve tekrar güvenli işlevleri
+pure=True olarak kaydedin. Parametre ve baytlar veridir. Bunları komut,
+dosya hedefi veya dinamik import olarak kullanmayın. Toplam girdi max_read_bytes,
+yayın max_artifact_bytes ile sınırlıdır. run varsayılan olarak en çok 100 adım atar.
+
+ApprovalGate politikası (proje, sürüm, tür) anahtarından izinli işletim sistemi
+kimlikleri kümesine gider. Güvenilir operatör ve özel terminal gerekir.
+Örnekte yalnız o oturumu açan kullanıcı kendi yerel test çıktısına yetkilidir.
+Gerçek kurulumda yetkilileri güvenilir yapılandırmadan alın. Karar, operatör
+kimliğinin özeti, görev ve deneme numarasıyla operator_decisions tablosuna
+kaydedilir. Eski izinler tekrar okunarak çalıştırma başlatılmaz. Handler veya
+hedef değiştiğinde uygulama sürümünü artırın. execution_events yalnız sabit olay
+adları, görev özeti, zaman ve deneme numarası içerir.
+
+## Kurtarma
+
+Yerel disk üzerindeki executor.lock.db dosyasında BEGIN IMMEDIATE kilidi tüm
+çalışma boyunca tutulur. Canlı çalışanın kilidini silmeyin. Süreç kapanınca
+kilit serbest kalır. Sonraki run aynı proje ve sürümdeki sahipsiz execution_claims
+kayıtlarını uzlaştırır. Sprint 02'nin sahipsiz, elle başlatılmış RUNNING görevleri
+otomatik değiştirilmez. Yeni tablolar eklenir ve eski görev kimlikleri korunur.
+Saf görev kesintide veya RetryableError durumunda bütçesi ölçüsünde yeniden
+denenir. Belirsiz dış işlem INTERRUPTED olarak kalır. Önce dış kayıtlarla
+sonucu uzlaştırın. Gerekirse kontrollü FAILED ve PENDING geçişlerinden sonra
+yeni denemeye yeni onay verin. Çıktı, doğrulama kararı, sonuç olayı ve görev
+başarısı ortak SQLite işleminde kaydedilir.
+
+## Graf kullanımı
 
 ```python
 from mas.artifacts import ArtifactStore
@@ -14,10 +55,8 @@ print(graph.ready_tasks())
 Graf kod çalıştırmaz. ready_tasks() bağımlılıkları ve girdi koşulları sağlanmış
 adayları derinlik ve kimlik sırasıyla verir. Onay gereken aday önce
 AWAITING_APPROVAL durumuna geçer. scout.fetch ve deliver her zaman onay ister.
-Sprint 02'de onay bekleyen görev yalnızca iptal edilebilir. approved=True reddedilir.
-
-**Sprint 03 için zorunlu engel:** Proje, görev kimliği ve deneme numarasına bağlı
-kalıcı onay kaydı ile onay verenin yetkisi doğrulanmadan RUNNING geçişini açmayın.
+Onay bekleyen görevi yalnız operatör kapısını kullanan yürütücü başlatabilir.
+approved=True reddedilir.
 Doğrudan depoya erişebilen uygulama kodu güven sınırı içindedir. Graf API'si
 tek başına kullanıcı kimliği doğrulamaz veya araç erişimi sağlamaz.
 
@@ -63,4 +102,4 @@ işlemde yazar. Diğer seçenekler FAILED, INTERRUPTED ve CANCELLED.
 FAILED için açık PENDING geçişi tekrar bütçesinden bir hak harcar.
 INTERRUPTED otomatik tekrarlanmaz. Belirsiz dış işlemlerde sonuç
 uzlaştırılmadan yeniden deneme yapılmamalıdır. SUCCEEDED ve CANCELLED son
-durumlardır. Bu pakette Executor, dış çağrı veya otomatik kurtarma döngüsü yoktur.
+durumlardır.
