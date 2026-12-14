@@ -39,6 +39,10 @@ class ApprovalGate:
             raise PermissionError("Interactive terminal required")
         nonce = secrets.token_hex(4)
         attempt = task.retries + 1
+        if task.kind == "ollama.suggest":
+            from .ollama import allowed
+            print("Yerel Ollama 127.0.0.1:11434 |", allowed(task.params["model"]))
+            print("Yalnız sabit inceleme seçenekleri gönderilir. Model önerisini teslimden önce inceleyin.")
         if task.kind in ("scout.resolve", "scout.fetch") and "intent" in task.params:
             from .github_source import intent
             if task.params != intent(task.kind, task.params["url"], task.params["commit"],

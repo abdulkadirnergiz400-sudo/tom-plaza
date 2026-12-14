@@ -41,7 +41,7 @@ def _verify_files(target, report, manifest):
                 raise IntegrityError("Delivery changed")
 
 
-def review(source, workspace, *, gate=None):
+def review(source, workspace, *, gate=None, ollama_model=None):
     source, workspace = local(source), local(workspace)
     if source == workspace or source in workspace.parents or workspace in source.parents:
         raise ValueError("Keep source and private workspace separate")
@@ -50,7 +50,7 @@ def review(source, workspace, *, gate=None):
     identity = pack({"source": "local-snapshot/" + digest[:16], "sha256": digest})
     store = ArtifactStore(workspace, max_artifact_bytes=4_000_000, max_read_bytes=6_000_000)
     graph = TaskGraph(store, "review-" + digest, "review-v1")
-    return _review(graph, workspace, gate, snapshot, identity, digest)
+    return _review(graph, workspace, gate, snapshot, identity, digest, ollama_model=ollama_model)
 
 
 def _network(graph, spec, kind, function, gate, parents=()):
@@ -68,7 +68,7 @@ def _network(graph, spec, kind, function, gate, parents=()):
     return state.status, item
 
 
-def github_review(url, workspace, *, gate=None):
+def github_review(url, workspace, *, gate=None, ollama_model=None):
     from .github_source import fetch, intent, inventory, repository, resolve
     repository(url)
     workspace = local(workspace)
@@ -104,10 +104,11 @@ def github_review(url, workspace, *, gate=None):
     snapshot = store.read(snap.id)
     identity = pack(dict(pin, source=url, sha256=sha(snapshot), files=inventory(snapshot),
                          excluded=[], intent=params["intent"]))
-    return _review(graph, workspace, gate, snapshot, identity, params["intent"], (search, snap))
+    return _review(graph, workspace, gate, snapshot, identity, params["intent"], (search, snap),
+                   ollama_model=ollama_model)
 
 
-def _review(graph, workspace, gate, snapshot, identity, digest, remote=None):
+def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, ollama_model=None):
     store = graph.store
     target = workspace / "deliveries" / digest
     records = []
@@ -159,8 +160,61 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None):
                        pack({"report": sha(report), "valid": True, "publication": False}))
     if store.get(summary.id).status != A.VERIFIED:
         raise IntegrityError("Report not verified")
-    delivery = graph.add_task(Task("deliver", (summary.id, validation.id)),
-                              [summary.producer_task_id, validation.producer_task_id])
+    delivery_inputs = [summary, validation]
+    provenance = {}
+    if ollama_model is not None:
+        from .ollama import VERSION, allowed, appendix, suggest
+        model = allowed(ollama_model)
+        parents = (scan, docs, validation)
+        params = {"model": model, "template": VERSION, "core_sha256": sha(report)}
+        spec = Task("ollama.suggest", tuple(p.id for p in parents), params,
+                    requires_approval=True, max_retries=0)
+
+        def infer(data, _):
+            if data != (security, documents, store.read(validation.id)):
+                raise IntegrityError("Evidence changed")
+            receipt = suggest(model, json.loads(data[0]), json.loads(data[1]))
+            return Result(pack(receipt))
+
+        state, receipt = _network(graph, spec, "indexed_text", infer, gate,
+                                  [p.producer_task_id for p in parents])
+        if receipt is None:
+            return state, None
+        records.append(receipt.id)
+        proof = json.loads(store.read(receipt.id))
+        if proof["template"] != VERSION or proof["model"] != model:
+            raise IntegrityError("Unexpected inference receipt")
+        provenance["inference"] = dict(proof, core_sha256=sha(report))
+        extra = appendix(proof, json.loads(security), json.loads(documents))
+        if extra:
+            print(extra.decode("utf-8"))
+            core = store.read(summary.id)
+            if core != render(identity, inspect(snapshot), index(snapshot)):
+                raise IntegrityError("Verified core changed")
+            report = core + extra
+            annotated = stage("review.annotated", "summary_draft", (summary, validation, receipt),
+                              lambda data, _: Result(data[0] + extra), report, draft=True)
+
+            def validate_annotation(data, _):
+                appendix_bytes = appendix(json.loads(store.read(receipt.id)),
+                                          json.loads(inspect(snapshot)), json.loads(index(snapshot)))
+                valid = (data == (store.read(summary.id) + appendix_bytes,)
+                         and len(data[0]) <= 64000)
+                return Result(pack({"core": sha(core), "report": sha(data[0]),
+                                    "valid": valid, "publication": False}),
+                              A.VERIFIED if valid else A.REJECTED)
+
+            check = stage("validate", "validation_report", (annotated,), validate_annotation,
+                          pack({"core": sha(core), "report": sha(report),
+                                "valid": True, "publication": False}))
+            delivery_inputs = [annotated, check, receipt]
+        else:
+            print("Ollama önerisi yok. Kaynaklı şablon korunuyor.")
+            delivery_inputs.append(receipt)
+        target = workspace / "deliveries" / sha(pack([digest, params, receipt.content_hash]))
+
+    delivery = graph.add_task(Task("deliver", tuple(i.id for i in delivery_inputs)),
+                              [i.producer_task_id for i in delivery_inputs])
     chain = []
     for record in records:
         item = store.get(record)
@@ -172,22 +226,22 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None):
     warnings = ({"license": json.loads(documents)["license"], "forge": json.loads(security)}
                 if remote else {})
     manifest = pack({"source": json.loads(identity), "sources": json.loads(documents)["sources"],
-                     **warnings,
+                     **warnings, **provenance,
                      "artifacts": chain, "kind": "delivery_manifest", "producer": delivery.id,
                      "inputs": delivery.inputs, "status": "delivered", "publication": False,
                      "report_path": (target / "rapor.md").relative_to(workspace).as_posix(),
                      "report_sha256": sha(report)})
 
     def deliver(data, _):
-        if data != (report, store.read(validation.id)):
+        if data != (report, *(store.read(i.id) for i in delivery_inputs[1:])):
             raise IntegrityError("Delivery input mismatch")
         _publish_directory(target, data[0], manifest)
         _verify_files(target, report, manifest)
         return Result(manifest)
 
-    if remote:
+    if remote or ollama_model is not None:
         print("Yerel teslimat:", target.relative_to(workspace))
-        print("Kaynak:", json.loads(identity)["source"], json.loads(identity)["commit"])
+        print("Kaynak:", json.loads(identity)["source"], json.loads(identity).get("commit", ""))
         print("Rapor SHA-256:", sha(report))
     TaskExecutor(graph, {"deliver": Handler(deliver, "delivery_manifest")}, gate).run(only=delivery.id)
     state = graph.get(delivery.id)
@@ -205,17 +259,25 @@ def main():
     parser = argparse.ArgumentParser(description="Yerel veya herkese açık GitHub projesi")
     parser.add_argument("source")
     parser.add_argument("workspace", type=Path)
+    parser.add_argument("--ollama", metavar="MODEL", help="İsteğe bağlı yerel öncelik önerisi")
     args = parser.parse_args()
+    optional = ()
+    if args.ollama is not None:
+        from .ollama import allowed
+        allowed(args.ollama)
+        optional = ("ollama.suggest",)
     if "://" in args.source:
         scope = ("github-" + sha(args.source.encode()), "github-v1")
         gate = ApprovalGate({(*scope, kind): {principal()}
-                             for kind in ("scout.resolve", "scout.fetch", "deliver")})
-        status, target = github_review(args.source, args.workspace, gate=gate)
+                             for kind in ("scout.resolve", "scout.fetch", "deliver", *optional)})
+        status, target = github_review(args.source, args.workspace, gate=gate, ollama_model=args.ollama)
     else:
         digest = sha(capture(args.source))
-        print("Yerel rapor ve kayıt hedefi:", ascii(str(local(args.workspace) / "deliveries" / digest)))
-        gate = ApprovalGate({("review-" + digest, "review-v1", "deliver"): {principal()}})
-        status, target = review(args.source, args.workspace, gate=gate)
+        if not optional:
+            print("Yerel rapor ve kayıt hedefi:", ascii(str(local(args.workspace) / "deliveries" / digest)))
+        gate = ApprovalGate({("review-" + digest, "review-v1", kind): {principal()}
+                             for kind in ("deliver", *optional)})
+        status, target = review(args.source, args.workspace, gate=gate, ollama_model=args.ollama)
     print(status.value)
     if status == S.SUCCEEDED:
         print(target / "rapor.md", target / "manifest.json", sep="\n")
