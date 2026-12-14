@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from uuid import uuid4
 
 from mas.artifacts import ArtifactStore, ArtifactStatus as A, IntegrityError
 from mas.artifacts.store import _check_path
@@ -49,6 +50,65 @@ def review(source, workspace, *, gate=None):
     identity = pack({"source": "local-snapshot/" + digest[:16], "sha256": digest})
     store = ArtifactStore(workspace, max_artifact_bytes=4_000_000, max_read_bytes=6_000_000)
     graph = TaskGraph(store, "review-" + digest, "review-v1")
+    return _review(graph, workspace, gate, snapshot, identity, digest)
+
+
+def _network(graph, spec, kind, function, gate, parents=()):
+    task = graph.add_task(spec, parents)
+    handler = Handler(function, kind, pure=False)
+    TaskExecutor(graph, {spec.kind: handler}, gate).run(only=task.id)
+    state = graph.get(task.id)
+    if state.status != S.SUCCEEDED:
+        return state.status, None
+    item = graph.store.get(state.output_id)
+    if item.kind != kind or item.inputs != spec.inputs or item.producer_task_id != task.id:
+        raise IntegrityError("Network lineage mismatch")
+    if item.status == A.DRAFT:
+        item = graph.store.decide(item.id, A.VERIFIED)
+    return state.status, item
+
+
+def github_review(url, workspace, *, gate=None):
+    from .github_source import fetch, intent, inventory, repository, resolve
+    repository(url)
+    workspace = local(workspace)
+    store = ArtifactStore(workspace, max_artifact_bytes=4_000_000, max_read_bytes=6_000_000)
+    graph = TaskGraph(store, "github-" + sha(url.encode()), "github-v1")
+    params = intent("scout.resolve", url, "DEFAULT_REF_ONLY", uuid4().hex)
+    spec = Task("scout.resolve", params=params, requires_approval=True, max_retries=0)
+    status, search = _network(graph, spec, "search_results",
+                              lambda *_: Result(pack(resolve(url))), gate)
+    if search is None:
+        return status, None
+    pin = json.loads(store.read(search.id))
+    params = intent("scout.fetch", url, pin["commit"], "pinned")
+    # Recheck HEAD each invocation. Reuse the original provenance for the
+    # same pin, including a refused or interrupted fetch, never a different SHA.
+    with store._connection() as db:
+        previous = db.execute("""SELECT id FROM tasks WHERE project=? AND version=?
+            AND kind='scout.fetch' AND params_hash=? ORDER BY rowid LIMIT 1""",
+                              (*graph.scope, sha(pack(params)))).fetchone()
+    if previous:
+        original = graph.get(previous[0])
+        search = store.get(original.inputs[0])
+        old = json.loads(store.read(search.id))
+        if (old["url"], old["commit"]) != (url, pin["commit"]):
+            raise IntegrityError("Original pin mismatch")
+        pin = old
+    spec = Task("scout.fetch", (search.id,), params, requires_approval=True, max_retries=0)
+    status, snap = _network(graph, spec, "repo_snapshot",
+                            lambda data, _: Result(fetch(json.loads(data[0]))), gate,
+                            (search.producer_task_id,))
+    if snap is None:
+        return status, None
+    snapshot = store.read(snap.id)
+    identity = pack(dict(pin, source=url, sha256=sha(snapshot), files=inventory(snapshot),
+                         excluded=[], intent=params["intent"]))
+    return _review(graph, workspace, gate, snapshot, identity, params["intent"], (search, snap))
+
+
+def _review(graph, workspace, gate, snapshot, identity, digest, remote=None):
+    store = graph.store
     target = workspace / "deliveries" / digest
     records = []
 
@@ -56,7 +116,7 @@ def review(source, workspace, *, gate=None):
         spec = Task(name, tuple(a.id for a in parents))
         task = graph.add_task(spec, [a.producer_task_id for a in parents])
         handler = Handler(function, kind, pure=True)
-        TaskExecutor(graph, {name: handler}).run()
+        TaskExecutor(graph, {name: handler}).run(only=task.id)
         done = graph.get(task.id)
         if done.status != S.SUCCEEDED:
             raise RuntimeError(f"{name}: {done.status.value}")
@@ -69,11 +129,15 @@ def review(source, workspace, *, gate=None):
         records.append(item.id)
         return item
 
-    search = stage("local.search", "search_results", (),
-                   lambda *_: Result(identity), identity)
-    snap = stage("local.snapshot", "repo_snapshot", (search,),
-                 lambda data, _: Result(snapshot if json.loads(data[0])["sha256"] == digest else b""),
-                 snapshot)
+    if remote:
+        search, snap = remote
+        records.extend((search.id, snap.id))
+    else:
+        search = stage("local.search", "search_results", (),
+                       lambda *_: Result(identity), identity)
+        snap = stage("local.snapshot", "repo_snapshot", (search,),
+                     lambda data, _: Result(snapshot if json.loads(data[0])["sha256"] == digest else b""),
+                     snapshot)
     security = inspect(snapshot)
     scan = stage("forge.scan", "security_report", (snap,),
                  lambda data, _: Result(inspect(data[0])), security)
@@ -82,7 +146,7 @@ def review(source, workspace, *, gate=None):
                  lambda data, _: Result(index(data[0])), documents)
     report = render(identity, security, documents)
     summary = stage("review.summary", "summary_draft", (search, scan, docs),
-                    lambda data, _: Result(render(*data)), report, draft=True)
+                    lambda data, _: Result(render(identity, data[1], data[2])), report, draft=True)
 
     def validate(data, _):
         # Match the entire report against the captured source, not a model flag.
@@ -105,7 +169,10 @@ def review(source, workspace, *, gate=None):
         chain.append({"id": item.id, "kind": item.kind.value, "sha256": item.content_hash,
                       "producer": item.producer_task_id, "inputs": item.inputs,
                       "status": item.status.value})
+    warnings = ({"license": json.loads(documents)["license"], "forge": json.loads(security)}
+                if remote else {})
     manifest = pack({"source": json.loads(identity), "sources": json.loads(documents)["sources"],
+                     **warnings,
                      "artifacts": chain, "kind": "delivery_manifest", "producer": delivery.id,
                      "inputs": delivery.inputs, "status": "delivered", "publication": False,
                      "report_path": (target / "rapor.md").relative_to(workspace).as_posix(),
@@ -118,7 +185,11 @@ def review(source, workspace, *, gate=None):
         _verify_files(target, report, manifest)
         return Result(manifest)
 
-    TaskExecutor(graph, {"deliver": Handler(deliver, "delivery_manifest")}, gate).run()
+    if remote:
+        print("Yerel teslimat:", target.relative_to(workspace))
+        print("Kaynak:", json.loads(identity)["source"], json.loads(identity)["commit"])
+        print("Rapor SHA-256:", sha(report))
+    TaskExecutor(graph, {"deliver": Handler(deliver, "delivery_manifest")}, gate).run(only=delivery.id)
     state = graph.get(delivery.id)
     if state.status == S.SUCCEEDED:
         _verify_files(target, report, manifest)
@@ -131,14 +202,20 @@ def review(source, workspace, *, gate=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Yerel proje incelemesi")
-    parser.add_argument("source", type=Path)
+    parser = argparse.ArgumentParser(description="Yerel veya herkese açık GitHub projesi")
+    parser.add_argument("source")
     parser.add_argument("workspace", type=Path)
     args = parser.parse_args()
-    digest = sha(capture(args.source))
-    print("Yerel rapor ve kayıt hedefi:", ascii(str(local(args.workspace) / "deliveries" / digest)))
-    gate = ApprovalGate({("review-" + digest, "review-v1", "deliver"): {principal()}})
-    status, target = review(args.source, args.workspace, gate=gate)
+    if "://" in args.source:
+        scope = ("github-" + sha(args.source.encode()), "github-v1")
+        gate = ApprovalGate({(*scope, kind): {principal()}
+                             for kind in ("scout.resolve", "scout.fetch", "deliver")})
+        status, target = github_review(args.source, args.workspace, gate=gate)
+    else:
+        digest = sha(capture(args.source))
+        print("Yerel rapor ve kayıt hedefi:", ascii(str(local(args.workspace) / "deliveries" / digest)))
+        gate = ApprovalGate({("review-" + digest, "review-v1", "deliver"): {principal()}})
+        status, target = review(args.source, args.workspace, gate=gate)
     print(status.value)
     if status == S.SUCCEEDED:
         print(target / "rapor.md", target / "manifest.json", sep="\n")

@@ -1,3 +1,44 @@
+# Sprint 05 — herkese açık GitHub deposu
+
+Elle çalıştırılan, isteğe bağlı gerçek bağlantı testi için TOM PLAZA kökünde
+özel bir operatör terminali açın. Aşağıdaki örnek küçük bir public depo kullanır.
+
+```console
+python -B -m mas.tasks.pipeline https://github.com/octocat/Hello-World .tom-review
+```
+
+1. `scout.resolve` için URL ve metadata isteğini denetleyin. Terminalde
+   APPROVE ile gösterilen kodu yazarsanız varsayılan dalın referansı okunur.
+   Henüz commit bilinmediği için bu izin kaynak dosyalarını kapsamaz.
+2. `scout.fetch` için tam URL, 40 basamaklı commit ve ağ niyeti özetini
+   denetleyin. İkinci APPROVE yalnız bu commit'in ağacını ve dosyalarını kapsar.
+   Her karar tasks tablosundaki değişmez parametrelere görev kimliği üzerinden
+   ve operator_decisions tablosunda operatör, kapsam ve denemeye bağlanır.
+3. `deliver` için rapor özetini ve hedefi kontrol edin. Yerel dosya yazımı
+   ayrı onay ister. REJECT ile gösterilen kodu yazmak ilgili görevi iptal eder.
+   Terminal yoksa işlem bekler. Sohbet veya model yanıtı onay kabul edilmez.
+4. Başarıda yazılan rapor ve manifest yollarını kaydedin. manifest.json
+   içindeki source.commit, source.fetched_utc, source.intent ve report_sha256
+   alanlarını denetleyin. Aynı komut her defasında yeni bir metadata onayı ister.
+   Commit aynıysa ilk başarılı alımın zamanını ve kanıtlarını korur. Değişmişse
+   yeni indirme ve teslim onayı gerekir. Belirsiz indirme INTERRUPTED durumunda
+   kalır. Otomatik tekrar yoktur.
+
+Yalnız anonim HTTPS GET yapılır. Proxy, yönlendirme, kullanıcı kimlik bilgileri,
+özel port, harici bağlantılar, Git klonlama ve depo kodunun çalıştırılması yoktur.
+İstemci api.github.com için yalnız genel IPv4 adresi kullanır. TLS ana bilgisayar
+kontrolü açıktır. Soket başına 10 saniye, her ağ aşamasında 120 saniyelik
+işlem bütçesi ve 6 MB yanıt gövdesi sınırı vardır. DNS çözümleme süresini
+işletim sistemi belirler. Her yanıt en fazla 800.000 bayttır. Kota hatalarında
+otomatik bekleme ve tekrar yapılmaz. Büyük veya desteklenmeyen bir ağaçta
+kısmi başarı raporu üretilmez. Dosya adları sabit belge adları dışında
+özetlenir. Belgelerdeki donanım iddiaları ölçüm değildir. P0 bulgusu
+inceleme raporuna girer ve yayın izni verilmez.
+
+Sınırları doğrulanmış test verisiyle ağsız test komutu
+`python -B -m unittest discover -s tests -p test_github_review.py -v`.
+Bu komut gerçek GitHub onayının veya canlı bağlantı kanıtının yerine geçmez.
+
 # Sprint 04 — yerel proje incelemesi
 
 TOM PLAZA depo kökünde, güvenilir bir operatör terminalinde çalıştırın.

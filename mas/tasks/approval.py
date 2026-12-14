@@ -39,6 +39,13 @@ class ApprovalGate:
             raise PermissionError("Interactive terminal required")
         nonce = secrets.token_hex(4)
         attempt = task.retries + 1
+        if task.kind in ("scout.resolve", "scout.fetch") and "intent" in task.params:
+            from .github_source import intent
+            if task.params != intent(task.kind, task.params["url"], task.params["commit"],
+                                     task.params["request"]):
+                raise PermissionError("Network scope mismatch")
+            print("Anonymous GitHub GET:", task.params["url"], task.params["commit"])
+            print("Network intent SHA-256:", task.params["intent"])
         answer = input(f"{ascii(scope)} {task.kind} {task.id} attempt={attempt}\n"
                        f"Type APPROVE {nonce} or REJECT {nonce}: ")
         if answer not in (f"APPROVE {nonce}", f"REJECT {nonce}"):
