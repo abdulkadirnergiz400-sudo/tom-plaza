@@ -123,7 +123,7 @@ class TaskExecutor:
             with graph.store._write() as db:
                 stop(graph, db, task.id, owner, reason)
 
-    def run(self, *, max_steps=100):
+    def run(self, *, max_steps=100, only=None):
         """Run serially. An unavailable gate or handler never starts a task."""
         if type(max_steps) is not int or not 1 <= max_steps <= 10000:
             raise ValueError("Invalid step limit")
@@ -134,6 +134,8 @@ class TaskExecutor:
             _recover(graph)
             while count < max_steps:
                 for key in graph.topological_order():
+                    if only is not None and key != only:
+                        continue
                     task = graph.get(key)
                     if task.status not in (S.PENDING, S.AWAITING_APPROVAL):
                         continue

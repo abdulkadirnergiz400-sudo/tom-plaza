@@ -139,9 +139,15 @@ def render(identity, security, documents):
     repo = json.loads(identity)
     scan = json.loads(security)
     docs = json.loads(documents)
-    lines = ["# Yerel proje incelemesi", "",
+    lines = ["# GitHub proje incelemesi" if "commit" in repo else "# Yerel proje incelemesi", "",
              "Kaynak: `" + repo["source"] + "`", "", "Snapshot SHA-256: `" + repo["sha256"] + "`", "",
              "## Projenin amacı", ""]
+    if "commit" in repo:
+        lines[3:3] = ["Commit: `" + repo["commit"] + "`", "",
+                      "İlk metadata alımı (UTC): " + repo["fetched_utc"], "",
+                      f"Alınan dosya sayısı: {len(repo['files'])}. Hariç tutulan dosya yok.",
+                      "Dosya özetleri manifestte yer alır.", ""]
+        lines.append("Amaç sınırlı ifade eşlemesiyle aranır. Tam anlamsal analiz yapılmaz.")
     if docs["purpose"]:
         file, line, description = docs["purpose"]
         lines.append(f"{description} [{file}, satır {line}]")
@@ -156,7 +162,9 @@ def render(identity, security, documents):
     lines.append("")
     if docs["hardware"]:
         file, line = docs["hardware"]
-        lines.append(f"4 GB VRAM ve 16 GB RAM için belge kanıtı var. [{file}, satır {line}] "
+        claim = ("4 GB VRAM ve 16 GB RAM uyumluluğu belgede iddia ediliyor."
+                 if "commit" in repo else "4 GB VRAM ve 16 GB RAM için belge kanıtı var.")
+        lines.append(f"{claim} [{file}, satır {line}] "
                      "Bu incelemede donanım testi yapılmadı.")
     else:
         lines.append("4 GB VRAM ve 16 GB RAM uyumluluğu için belge kanıtı yok.")
