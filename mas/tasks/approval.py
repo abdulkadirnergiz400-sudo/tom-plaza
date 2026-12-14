@@ -6,6 +6,15 @@ import sys
 from dataclasses import dataclass
 
 
+def display_notice(text):
+    """Keep the review prompt readable on legacy Windows console encodings."""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        latin = text.translate(str.maketrans("ıİğĞşŞçÇöÖüÜ—", "iIgGsScCoOuU-"))
+        print(latin.encode("ascii", "backslashreplace").decode("ascii"))
+
+
 def principal():
     if os.name != "nt":
         return f"uid:{os.geteuid()}"
@@ -39,6 +48,10 @@ class ApprovalGate:
             raise PermissionError("Interactive terminal required")
         nonce = secrets.token_hex(4)
         attempt = task.retries + 1
+        if task.kind == "ollama.suggest":
+            from .ollama import allowed
+            print("Yerel Ollama 127.0.0.1:11434 |", allowed(task.params["model"]))
+            display_notice("Yalnız sabit inceleme seçenekleri gönderilir. Model önerisini teslimden önce inceleyin.")
         if task.kind in ("scout.resolve", "scout.fetch") and "intent" in task.params:
             from .github_source import intent
             if task.params != intent(task.kind, task.params["url"], task.params["commit"],

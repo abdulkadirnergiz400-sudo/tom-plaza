@@ -1,3 +1,59 @@
+# Sprint 06 — isteğe bağlı yerel Ollama önerisi
+
+Varsayılan komutlarda Ollama bağlantısı kurulmaz. İsteğe bağlı yol için
+operatörün güvendiği yerel Ollama servisi zaten çalışıyor olmalıdır. TOM
+servis başlatmaz, model indirmez veya silmez. Uygulamanın /api/chat isteği
+kurulu modeli çıkarım için belleğe alabilir. keep_alive=0 istenir.
+
+## Operatörün elle yapacağı kontrol
+
+1. Yerel Ollama uygulamasında yüklü model etiketini kontrol edin. Bu belge
+   hiçbir modeli kurulu varsaymaz. İzin listesi mas/tasks/ollama_models.json
+   içindedir. RTX 3050 4 GB VRAM ve 16 GB RAM için başlangıç adayı olarak
+   yalnız küçük bir yerel etiket deneyin. Örneğin qwen2.5:0.5b kuruluysa
+   aşağıdaki komutu kullanın. Bellek uyumluluğu ölçülmedi.
+2. TOM PLAZA kökünde etkileşimli terminal açın. Daha önceki sonuçların
+   kullanılmaması için yeni, özel bir çalışma alanı seçin.
+
+```console
+python -B -m mas.tasks.pipeline tests/fixtures/word-count .tom-review --ollama qwen2.5:0.5b
+```
+
+3. ollama.suggest isteminde model ve hedefi inceleyin. Model erişimine izin
+   vermek için APPROVE ve gösterilen kodu yazın. REJECT görevi iptal eder.
+   Öneriyi okuyun. İçeriği kabul ediyorsanız ayrı deliver istemini onaylayın.
+   GitHub kaynağında iki ağ onayı ayrıca geçerlidir. Terminal olmadan izin
+   verilmez. Model herhangi bir kararı onaylayamaz.
+4. Teslim edilen manifest.json içindeki inference.mode alanını denetleyin.
+   local_suggestion kabul edilmiş bir yerel seçim, fallback yalnız şablon
+   demektir. succeeded tek başına modelin çalıştığını göstermez. Model etiketi,
+   tags tarafından bildirilen digest, şablon sürümü, istek gövdesi SHA-256,
+   geçerli seçimin kanonik JSON özeti ve kaynaklı raporun özeti kaydedilir.
+   Kullanılabilir çıktı yoksa çıktı özeti null olur. Aynı çalışma alanında
+   aynı kaynak, sürüm ve model etiketi için ilk sonuç, fallback dahil, korunur.
+   Model değişiminden sonra yeniden ölçmek için yeni çalışma alanı kullanın.
+
+## Güven sınırı
+
+Sabit 127.0.0.1:11434 adresinde bir GET /api/tags ve eşleşme varsa en fazla
+bir POST /api/chat yapılır. Proxy, yönlendirme, özel URL ve bulut etiketleri
+kullanılmaz. Yerel servis ve izin listesini yalnız yetkili kullanıcı yönetmelidir.
+TOM sunucu sürecinin davranışını veya bildirilen ağırlık özetini kanıtlamaz.
+Süre bütçesi 30 saniye, yanıt sınırı 16 KiB, bağlam 1024 ve üretim sınırı
+64 token'dır. Süreç içinde aynı anda bir çağrıya izin verilir.
+
+Modele README, kod, URL, dosya adı, kullanıcı bilgisi, SHA veya serbest metin
+gönderilmez. Forge ve belge bulgularından seçilen sabit öncelik ve kaynak
+etiketleri gönderilir. Yalnız izinli çiftler kabul edilir. Geçerli seçim
+uygulamanın sabit Türkçe metnine dönüştürülür. Ham model yanıtı saklanmaz.
+Doğrulama, kaynaklı çekirdeğin ve ekin kurala uygunluğunu denetler. Modelin
+görüşünü doğrulanmış bir olguya dönüştürmez. Temperature sıfır olsa da
+çıkarımın birebir tekrarlanması garanti edilmez. Model yoksa, zaman aşılırsa
+veya yanıt geçersizse özgün rapor değişmeden kalır.
+
+Çevrimdışı testler sahte taşıma katmanıyla çalışır.
+`python -B -m unittest discover -s tests -p test_ollama.py -v`
+
 # Sprint 05 — herkese açık GitHub deposu
 
 Elle çalıştırılan, isteğe bağlı gerçek bağlantı testi için TOM PLAZA kökünde
