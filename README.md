@@ -1,5 +1,7 @@
 # TOM Plaza — Local-first multi-agent AI orchestration
 
+[Windows kurulumu ve ilk Türkçe rapor](docs/WINDOWS_TR.md) · Kurulumdan sonra PowerShell’de `.\tom-doctor.cmd` ve `.\tom-review.cmd` çalıştırın. Varsayılan örnek çevrimdışıdır.
+
 **Experimental alpha | Python 3.10+ | Mock-first verification**
 
 TOM Plaza explores capability-aware model routing, bounded fallback, output validation, consensus and benchmark feedback. The repository includes experimental departmental modules; the minimal Core candidate is separately packaged and tested.
