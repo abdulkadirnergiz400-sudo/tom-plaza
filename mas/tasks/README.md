@@ -1,3 +1,54 @@
+# Sprint 04 — yerel proje incelemesi
+
+TOM PLAZA depo kökünde, güvenilir bir operatör terminalinde çalıştırın.
+
+```console
+python -B -m mas.tasks.pipeline tests/fixtures/word-count .tom-review
+```
+
+İlk yol izinli kaynak dışa aktarımı, ikinci yol özel çalışma alanıdır.
+Örnekteki küçük MIT lisanslı sözcük sayacı yalnız test verisidir. İncelenen
+klasörde Python başlatmayın ve onu PYTHONPATH'e eklemeyin. Ağ erişimi yoktur.
+Hedefi kontrol edin. Terminalde APPROVE veya REJECT ile birlikte gösterilen
+kodu girin. Yalnız o oturumun işletim sistemi hesabı yetkilidir. Bu yetki
+uzak kullanıcı veya Telegram kimliğini doğrulamaz.
+
+Onaydan önce çalışma alanında dahili SQLite kayıtları ve özel artifact'lar
+oluşur. Kaynak dosyaların tamamı şifrelenmeden tutulur. Gizli dosya içermeyen,
+değişmeyen bir kaynak dizini seçin. Çalışma alanını paylaşmayın. Onaydan sonra
+deliveries/&lt;sha256&gt;/rapor.md ve manifest.json birlikte görünür.
+Onay yalnızca yerel rapor teslimi içindir. Dış yayın izni verilmez.
+Tekrar çalıştırmada aynı iş alanındaki kayıtlar ve dosyalar doğrulanır.
+Reddedilen teslimat iptal durumunda kalır. Kesinti veya dosya uyuşmazlığında
+hedefi ve execution_events kayıtlarını elle karşılaştırın. Otomatik yeniden
+teslim yoktur. Kapanma sırasında kalan .pending- dizinleri teslim sayılmaz.
+
+## Sınırlar ve kanıtlar
+
+- Kaynak ve çalışma alanı birbirinin altında olamaz. Yerel disk ve güvenilir,
+  tek kullanıcıya ait dizinler gerekir. Dizin değişimi yarışlarına karşı
+  işletim sistemi izinleri gereklidir. Her snapshot için 128 dosya, 256 dizin
+  girdisi, 12 seviye, dosya başına 512.000 ve toplam 2.000.000 bayt sınırı
+  uygulanır. Biriken farklı snapshot'lar için disk kotasını operatör yönetir.
+- UTF-8 metin kabul edilir. .git, bağlantılar, özel dosyalar ve bilinen arşiv
+  biçimleri reddedilir. Hiçbir arşiv açılmaz. Academy'nin PDF/EPUB ve ayrı
+  indeks kayıtlarına gerek yoktur. Markdown ve TXT satırları doğrudan okunur.
+- Snapshot SHA-256, sıralanmış göreli POSIX yol → Base64 bayt eşlemesinin
+  boşluksuz UTF-8 JSON özetidir. Git commit kimliği değildir. Rapor dışarıya
+  mutlak yol veya ham metin taşımaz. Kaynak takma adı, belge satırları ve
+  dosya hash'leri verilir. Yeni çalışma alanlarında üretim kimlikleri farklıdır.
+- README.md ve README.txt için sınırlı amaç kalıpları vardır. Donanım kanıtı
+  için bu belgelerde veya docs/hardware.md içinde tam satır olarak
+  `Tested on: 4 GB VRAM, 16 GB RAM.` ifadesi aranır. Bu, ölçüm iddiasıdır.
+  Yalnız örnek MIT metni kesin eşleşme olarak etiketlenir. Diğer lisanslar
+  manuel inceleme gerektirir. Forge.inspect_files mevcut Forge.review ile
+  aynı kuralları kullanır. Hat her işareti P0 incelemesi olarak ele alır.
+- Yedi artifact türü aynı Task Graph'ta tutulur. Ara adımların içerik özetleri
+  karşılaştırılır. validate taslağı kaynaklardan tekrar oluşturarak denetler.
+  VERIFIED burada raporun kaynaklarla uyumunu belirtir. Yazılım güvenliği veya
+  yayın izni anlamına gelmez. Manifest altı üst kaydın kimliklerini, özetlerini,
+  durumlarını ve soy ağacını taşır. Manifestin kendi özeti Artifact Store'dadır.
+
 # Sprint 03 — görev grafı, yürütme ve kesinti kurtarma
 
 Çevrimdışı örnek için depo kökünde `python -m mas.tasks.demo` çalıştırın.
