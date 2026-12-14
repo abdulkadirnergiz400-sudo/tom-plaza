@@ -7,7 +7,7 @@ from unittest.mock import patch
 from mas.artifacts import ArtifactStore
 from mas.tasks import TaskStatus as S
 from mas.tasks import ollama as adapter
-from mas.tasks.approval import ApprovalGate, principal
+from mas.tasks.approval import ApprovalGate, display_notice, principal
 from mas.tasks.pipeline import review
 from mas.tasks.review_source import capture
 from unit.test_executor import terminal
@@ -26,6 +26,13 @@ def response(content=None):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_windows_console_notice(self):
+        buffer = io.BytesIO()
+        with io.TextIOWrapper(buffer, encoding="cp1252", write_through=True) as output:
+            with patch("sys.stdout", output):
+                display_notice("Yalnız öneri — insan incelemesi gerekli")
+            self.assertIn(b"Yalniz oneri - insan incelemesi gerekli", buffer.getvalue())
+
     def test_only_loopback_and_fixed_routes(self):
         with patch("http.client.HTTPConnection") as conn:
             for host in ("localhost", "127.0.0.2", "127.0.0.1:1234", "0.0.0.0",

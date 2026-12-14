@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from mas.artifacts import ArtifactStore, ArtifactStatus as A, IntegrityError
 from mas.artifacts.store import _check_path
-from .approval import ApprovalGate, principal
+from .approval import ApprovalGate, display_notice, principal
 from .executor import Handler, Result, TaskExecutor
 from .graph import TaskGraph
 from .models import Task, TaskStatus as S
@@ -187,7 +187,7 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
         provenance["inference"] = dict(proof, core_sha256=sha(report))
         extra = appendix(proof, json.loads(security), json.loads(documents))
         if extra:
-            print(extra.decode("utf-8"))
+            display_notice(extra.decode("utf-8"))
             core = store.read(summary.id)
             if core != render(identity, inspect(snapshot), index(snapshot)):
                 raise IntegrityError("Verified core changed")
@@ -209,7 +209,7 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
                                 "valid": True, "publication": False}))
             delivery_inputs = [annotated, check, receipt]
         else:
-            print("Ollama önerisi yok. Kaynaklı şablon korunuyor.")
+            display_notice("Ollama önerisi yok. Kaynaklı şablon korunuyor.")
             delivery_inputs.append(receipt)
         target = workspace / "deliveries" / sha(pack([digest, params, receipt.content_hash]))
 
