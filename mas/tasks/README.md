@@ -1,3 +1,80 @@
+# Sprint 07 — Academy belgeleriyle proje değerlendirmesi
+
+## Yerel demo
+
+Depo kökünde PowerShell ile yalnız örnek belgeleri hazırlayın. Kendi
+dosyalarınız için ayrı bir proje adı kullanın.
+
+```powershell
+New-Item -ItemType Directory -Force .tom-review/inbox/demo
+Copy-Item tests/fixtures/academy/* .tom-review/inbox/demo/
+python -B -m mas.tasks.academy_review .tom-review demo
+```
+
+Linux'ta hazırlık için `mkdir -p .tom-review/inbox/demo` ve
+`cp tests/fixtures/academy/* .tom-review/inbox/demo/` yeterlidir.
+Terminalde deliver için gösterilen kodu APPROVE ile birlikte yazın.
+REJECT görevi iptal eder. Onay yoksa teslimat oluşmaz. Başarılı işlem
+çalışma alanına göre rapor.md ve manifest.json yollarını gösterir.
+Onaydan önce özel görev kayıtları ve ara çıktılar oluşturulur.
+
+## İsteğe bağlı kaynaklar
+
+```console
+python -B -m mas.tasks.academy_review .tom-review demo --github https://github.com/octocat/Hello-World
+python -B -m mas.tasks.academy_review .tom-review demo --ollama qwen2.5:0.5b
+```
+
+İki seçenek birlikte kullanılabilir. GitHub yolu Scout kaynak adını denetler
+ve Sprint 05'in ayrı metadata ve sabit commit onaylarını kullanır. Özel
+belgeler GitHub sorgusu olmaz. Kaynak depo kodu çalıştırılmaz. Ollama için
+yalnız aşağıdaki Sprint 06 adımlarında belirtilen kurulu model ve ayrı onay
+kullanılır. Ağa veya modele belge metni, dosya adı, içerik özeti ya da alıntı
+gönderilmez. Yerel model seçeneğinde bulgulardan türetilen sabit inceleme
+seçenekleri modele görünür. Bu seçenek bile istenmiyorsa --ollama kullanmayın.
+
+## Belge sözleşmesi
+
+Yalnız seçtiğiniz özel çalışma alanının inbox/PROJE altına inceleme izni
+verdiğiniz UTF-8 TXT ve MD dosyalarını koyun. Proje anahtarı küçük ASCII
+harf veya rakamla başlar. Devamında tire ve alt çizgi de kabul edilir.
+Her beyan ayrı satırda olmalıdır. Desteklenen başlıklar aşağıdadır.
+
+| Başlık | İki noktadan sonra kullanılabilecek değerler |
+|---|---|
+| Yetenek | Sözcük sayımı, Metin arama, CSV içe aktarma, PDF okuma, Çevrimdışı çalışma |
+| Risk | Kişisel veri, Ağ erişimi, Veri kaybı |
+| Lisans | MIT, Apache-2.0, BSD-3-Clause, GPL-3.0-only, MPL-2.0 |
+
+Örnek satır `Yetenek: Metin arama`. Desteklenmeyen özel metin alıntılanmaz.
+Satırlar 1'den başlar. Belge beyanları işlev testi veya lisans onayı değildir.
+Forge kalıp eşleşmelerine önem puanı eklenmez. İşaretli dosyalar manuel
+incelemeye ayrılır. Raporun doğrulayıcısı kanıtları yakalanmış kaynaktan
+yeniden hesaplar. Veri yoksa bilinmiyor veya kanıt yok ifadesi kullanılır.
+
+manifest.json içinde sources alanındaki doc- referansını file_sha256 ile
+eşleştirin. PowerShell'de `Get-FileHash .tom-review/inbox/demo/* -Algorithm SHA256`
+ile karşılaştırabilirsiniz. text_sha256 değeri UTF-8 BOM kaldırıldıktan,
+satır sonları LF ve metin NFC yapıldıktan sonra hesaplanır. Belge kimliği
+proje, göreli yol ve dosya hash'ini bağlar. Aynı adlı farklı belgeler ayrı
+kalır. Eşdeğer Unicode yolları ve harf boyutu çakışmaları reddedilir.
+Ham özel belgeler mevcut inbox'ta kalır. Görev grafına yalnız sınırlı
+kanıtlar ve özetler yazılır. Hash'ler hassas veri sayılabilir. Anonimlik
+garantisi yoktur. Özel çalışma alanının tamamını paylaşmayın.
+
+## Sınırlar
+
+32 dosya, dosya başına 64 KiB, toplam 256 KiB, dosya dahil dört seviye,
+96 dizin girdisi ve 96 kanıt satırı üst sınırdır. Dosya ve klasör
+bağlantıları, ağ yolları, ev dizininin kendisi ve bilinen harici medya
+yolları reddedilir. Windows'ta yerel sabit sürücü gerekir. İşletim
+sistemi bir USB diski sabit sürücü gibi tanıtabilir. Tüm fiziksel aygıt
+türlerini ayırt etme garantisi yoktur. Güvenilir yerel disk kullanın ve
+okuma sırasında kaynakları değiştirmeyin. Bu bir işletim sistemi sandbox'ı
+değildir. Proje kapsamı ve tekrar kontrolü merkezi TaskGraph üzerinden
+yürütülür. Aynı girdiler mevcut teslimatı doğrular. Kesilmiş teslimat
+operatör incelemesi gerektirir.
+
 # Sprint 06 — isteğe bağlı yerel Ollama önerisi
 
 Varsayılan komutlarda Ollama bağlantısı kurulmaz. İsteğe bağlı yol için

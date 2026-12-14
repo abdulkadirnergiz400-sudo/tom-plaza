@@ -16,6 +16,12 @@ class TextHTML(HTMLParser):
         if not self.hidden: self.parts.append(data)
 
 class Academy:
+    @staticmethod
+    def text_source(raw):
+        """Decode bounded UTF-8 without indexing the original in a second DB."""
+        if len(raw)>MAX_BYTES: raise ValueError('Size limit')
+        return hashlib.sha256(raw).hexdigest(), raw.decode('utf-8')
+
     def __init__(self,path):
         Path(path).parent.mkdir(parents=True,exist_ok=True); self.path=path
         with closing(sqlite3.connect(path)) as db, db:
@@ -27,7 +33,9 @@ class Academy:
         with p.open('rb') as f: raw=f.read(MAX_BYTES+1)
         if len(raw)>MAX_BYTES: raise ValueError('File too large')
         ident=hashlib.sha256(raw).hexdigest(); ext=p.suffix.lower(); sections=[]
-        if ext=='.txt': sections=[('text',raw.decode('utf-8'))]
+        if ext in ('.txt', '.md'):
+            ident,text=self.text_source(raw)
+            sections=[('text',text)]
         elif ext=='.pdf':
             from pypdf import PdfReader
             reader=PdfReader(io.BytesIO(raw))

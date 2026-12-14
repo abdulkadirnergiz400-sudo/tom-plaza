@@ -68,12 +68,13 @@ def _network(graph, spec, kind, function, gate, parents=()):
     return state.status, item
 
 
-def github_review(url, workspace, *, gate=None, ollama_model=None):
+def github_review(url, workspace, *, gate=None, ollama_model=None, academy=None):
     from .github_source import fetch, intent, inventory, repository, resolve
     repository(url)
     workspace = local(workspace)
     store = ArtifactStore(workspace, max_artifact_bytes=4_000_000, max_read_bytes=6_000_000)
-    graph = TaskGraph(store, "github-" + sha(url.encode()), "github-v1")
+    scope = academy.scope if academy else ("github-" + sha(url.encode()), "github-v1")
+    graph = TaskGraph(store, *scope)
     params = intent("scout.resolve", url, "DEFAULT_REF_ONLY", uuid4().hex)
     spec = Task("scout.resolve", params=params, requires_approval=True, max_retries=0)
     status, search = _network(graph, spec, "search_results",
@@ -105,16 +106,19 @@ def github_review(url, workspace, *, gate=None, ollama_model=None):
     identity = pack(dict(pin, source=url, sha256=sha(snapshot), files=inventory(snapshot),
                          excluded=[], intent=params["intent"]))
     return _review(graph, workspace, gate, snapshot, identity, params["intent"], (search, snap),
-                   ollama_model=ollama_model)
+                   ollama_model=ollama_model, academy=academy)
 
 
-def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, ollama_model=None):
+def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, ollama_model=None,
+            academy=None):
     store = graph.store
+    if academy:
+        digest = sha(pack([graph.scope, digest, academy.digest]))
     target = workspace / "deliveries" / digest
     records = []
 
-    def stage(name, kind, parents, function, expected, *, draft=False):
-        spec = Task(name, tuple(a.id for a in parents))
+    def stage(name, kind, parents, function, expected, *, draft=False, params=None):
+        spec = Task(name, tuple(a.id for a in parents), params or {})
         task = graph.add_task(spec, [a.producer_task_id for a in parents])
         handler = Handler(function, kind, pure=True)
         TaskExecutor(graph, {name: handler}).run(only=task.id)
@@ -133,25 +137,40 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
     if remote:
         search, snap = remote
         records.extend((search.id, snap.id))
-    else:
+    elif not academy:
         search = stage("local.search", "search_results", (),
                        lambda *_: Result(identity), identity)
         snap = stage("local.snapshot", "repo_snapshot", (search,),
                      lambda data, _: Result(snapshot if json.loads(data[0])["sha256"] == digest else b""),
                      snapshot)
-    security = inspect(snapshot)
-    scan = stage("forge.scan", "security_report", (snap,),
-                 lambda data, _: Result(inspect(data[0])), security)
-    documents = index(snapshot)
-    docs = stage("docs.index", "indexed_text", (snap, scan),
-                 lambda data, _: Result(index(data[0])), documents)
-    report = render(identity, security, documents)
-    summary = stage("review.summary", "summary_draft", (search, scan, docs),
-                    lambda data, _: Result(render(identity, data[1], data[2])), report, draft=True)
+    if academy:
+        catalog, scan, docs = academy.stages(stage, snap if remote else None, snapshot)
+        security, documents = store.read(scan.id), store.read(docs.id)
+        sources = (catalog, scan, docs)
+        render_core = academy.render
+
+        def rebuild():
+            return academy.rebuild(identity, snapshot)
+    else:
+        security = inspect(snapshot)
+        scan = stage("forge.scan", "security_report", (snap,),
+                     lambda data, _: Result(inspect(data[0])), security)
+        documents = index(snapshot)
+        docs = stage("docs.index", "indexed_text", (snap, scan),
+                     lambda data, _: Result(index(data[0])), documents)
+        sources = (search, scan, docs)
+        render_core = render
+
+        def rebuild():
+            return render(identity, inspect(snapshot), index(snapshot))
+
+    report = render_core(identity, security, documents)
+    summary = stage("review.summary", "summary_draft", sources,
+                    lambda data, _: Result(render_core(identity, data[1], data[2])), report, draft=True)
 
     def validate(data, _):
         # Match the entire report against the captured source, not a model flag.
-        valid = (len(data) == 1 and data[0] == render(identity, inspect(snapshot), index(snapshot))
+        valid = (len(data) == 1 and data[0] == rebuild()
                  and len(data[0]) <= 64_000)
         return Result(pack({"report": sha(data[0]), "valid": valid, "publication": False}),
                       A.VERIFIED if valid else A.REJECTED)
@@ -162,6 +181,9 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
         raise IntegrityError("Report not verified")
     delivery_inputs = [summary, validation]
     provenance = {}
+    if academy:
+        provenance["academy"] = json.loads(documents)
+        provenance["forge"] = json.loads(security)
     if ollama_model is not None:
         from .ollama import VERSION, allowed, appendix, suggest
         model = allowed(ollama_model)
@@ -189,7 +211,7 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
         if extra:
             display_notice(extra.decode("utf-8"))
             core = store.read(summary.id)
-            if core != render(identity, inspect(snapshot), index(snapshot)):
+            if core != rebuild():
                 raise IntegrityError("Verified core changed")
             report = core + extra
             annotated = stage("review.annotated", "summary_draft", (summary, validation, receipt),
@@ -197,7 +219,7 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
 
             def validate_annotation(data, _):
                 appendix_bytes = appendix(json.loads(store.read(receipt.id)),
-                                          json.loads(inspect(snapshot)), json.loads(index(snapshot)))
+                                          json.loads(security), json.loads(documents))
                 valid = (data == (store.read(summary.id) + appendix_bytes,)
                          and len(data[0]) <= 64000)
                 return Result(pack({"core": sha(core), "report": sha(data[0]),
@@ -239,7 +261,7 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
         _verify_files(target, report, manifest)
         return Result(manifest)
 
-    if remote or ollama_model is not None:
+    if remote or academy or ollama_model is not None:
         print("Yerel teslimat:", target.relative_to(workspace))
         print("Kaynak:", json.loads(identity)["source"], json.loads(identity).get("commit", ""))
         print("Rapor SHA-256:", sha(report))

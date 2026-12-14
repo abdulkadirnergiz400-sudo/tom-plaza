@@ -1,0 +1,3 @@
+Deneme verileri
+Risk: Kişisel veri
+Bu örnekte subprocess sözcüğü statik tarama uyarısını göstermek için yazıldı.

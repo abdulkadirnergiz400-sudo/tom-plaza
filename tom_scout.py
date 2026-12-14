@@ -5,6 +5,11 @@ from datetime import datetime, timezone
 from tom_research import NoRedirect
 
 class Scout:
+    @staticmethod
+    def candidate_name(name):
+        return (isinstance(name,str) and bool(re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',name))
+                and all(p not in ('.','..') for p in name.split('/')))
+
     def __init__(self, path, transport=None):
         self.path=path; self.transport=transport or self.fetch
         with closing(sqlite3.connect(path)) as c,c:
@@ -28,7 +33,7 @@ class Scout:
                 data=self.transport(url); rows=data['items'] if source=='github' else data
                 for row in rows[:5]:
                     name=row.get('full_name') if source=='github' else row.get('id')
-                    if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',name) or any(p in ('.','..') for p in name.split('/')): continue
+                    if not self.candidate_name(name): continue
                     lic=row.get('license'); lic=lic.get('spdx_id') if isinstance(lic,dict) else None
                     meta={'url':('https://github.com/' if source=='github' else 'https://huggingface.co/')+name,'license_hint':lic,'description':str(row.get('description') or '')[:1000],'revision_hint':str(row.get('pushed_at') or row.get('sha') or '')[:100],'checks':{'security':'unknown','hardware':'unknown','cost':'unknown','license':'unknown'},'skill_verified':False}
                     now=datetime.now(timezone.utc).isoformat()
