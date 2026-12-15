@@ -1,5 +1,7 @@
 # TOM Plaza — Local-first multi-agent AI orchestration
 
+[Windows Kontrol Merkezi](docs/KONTROL_MERKEZI.md) · Mevcut ilk kullanım kayıtlarını görüntülemek için proje kökünde `.\tom-control.cmd` çalıştırın.
+
 [Windows kurulumu ve ilk Türkçe rapor](docs/WINDOWS_TR.md) · Kurulumdan sonra PowerShell’de `.\tom-doctor.cmd` ve `.\tom-review.cmd` çalıştırın. Varsayılan örnek çevrimdışıdır.
 
 **Experimental alpha | Python 3.10+ | Mock-first verification**

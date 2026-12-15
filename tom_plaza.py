@@ -25,7 +25,8 @@ class Desk:
     def books(self):
         with closing(sqlite3.connect(self.academy.path)) as c: return c.execute('SELECT project,title,department FROM books ORDER BY title').fetchall()
 
-class Plaza:
+class LegacyPlaza:
+    """Legacy UI retained for compatibility, never instantiated by the launcher."""
     def __init__(self,root,desk):
         self.root=root; self.d=desk; self.busy=False; root.title('TOM PLAZA • Alpha'); root.geometry('1280x780'); root.minsize(950,620); root.configure(bg=BG)
         style=ttk.Style(); style.theme_use('clam'); style.configure('Treeview',background=PANEL,fieldbackground=PANEL,foreground=FG,rowheight=32); style.configure('Treeview.Heading',background='#292c36',foreground=FG); style.configure('TCombobox',fieldbackground=FG)
@@ -118,5 +119,96 @@ class Plaza:
         self.clear('Personel sicili'); self.table(('Kimlik','Departman','Yetenek','Durum'),self.d.nexus.staff(1)); self.label(self.center,'Kayıtlı personel gösterilir. Harici ajan kurulumu henüz bağlı değil.',10,MUTED).pack(anchor='w')
     def system(self):
         self.clear('Sistem ve bağlantılar'); r=self.d.nexus.resources(1); self.label(self.center,f"CPU iş parçacığı: {r['cpu_threads']}\nBoş disk: {r['disk_free_bytes']/1024**3:.1f} GB\nEş zamanlı görev sınırı: 1\nRAM / VRAM: ölçülmüyor\nModel, Telegram ve sosyal hesaplar: bağlı değil",13).pack(anchor='w')
-if __name__=='__main__':
-    root=tk.Tk(); Plaza(root,Desk(Path.home()/'.tom_plaza')); root.mainloop()
+class Plaza:
+    """Read-only control center. No legacy desk or execution capabilities."""
+    label = LegacyPlaza.label
+    button = LegacyPlaza.button
+
+    def __init__(self, root):
+        from mas.tasks.control_center import PAGES, load
+
+        self.root = root
+        self.load = load
+        self.result = queue.Queue(maxsize=1)
+        self.pending = None
+        self.page = PAGES[0]
+        self.items = {}
+        self.links = {}
+        root.title("TOM PLAZA  •  Kontrol Merkezi")
+        root.geometry("1060x680")
+        root.minsize(760, 460)
+        root.configure(bg=BG)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        top = tk.Frame(root, bg=BG)
+        top.pack(fill="x", padx=24, pady=20)
+        self.label(top, "TOM PLAZA", 18, ACC).pack(side="left")
+        self.label(top, "KONTROL MERKEZİ    /    Salt okunur", 10, MUTED).pack(side="left", padx=22)
+        self.reload = self.button(top, "Yenile", self.refresh)
+        self.reload.pack(side="right")
+        nav = tk.Frame(root, bg=PANEL)
+        nav.pack(side="left", fill="y", padx=(22, 0), pady=(0, 22))
+        self.label(nav, "İLK KULLANIM   /   demo", 10, MUTED).pack(anchor="w", padx=14, pady=18)
+        for page in PAGES:
+            link = self.button(nav, page, lambda name=page: self.show(name))
+            link.configure(font=("Segoe UI", 11), width=21)
+            link.pack(fill="x", padx=8, pady=3)
+            self.links[page] = link
+        self.label(nav, "Son 100 kayıt  ·  UTC", 10, MUTED).pack(side="bottom", pady=16)
+        pane = tk.Frame(root, bg=BG)
+        pane.pack(fill="both", expand=True, padx=22, pady=(0, 22))
+        self.heading = self.label(pane, "", 17)
+        self.heading.pack(anchor="w", pady=(4, 14))
+        scroll = ttk.Scrollbar(pane)
+        scroll.pack(side="right", fill="y")
+        self.text = tk.Text(pane, wrap="word", bg=PANEL, fg=FG, font=("Segoe UI", 11),
+                            relief="flat", padx=18, pady=18, spacing3=4, cursor="arrow",
+                            yscrollcommand=scroll.set)
+        self.text.pack(fill="both", expand=True)
+        scroll.configure(command=self.text.yview)
+        self.refresh()
+
+    def show(self, page):
+        self.page = page
+        self.heading.configure(text=page)
+        for key, link in self.links.items():
+            link.configure(bg=ACC if key == page else "#292c36", fg=BG if key == page else FG)
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", self.items.get(page, "Kayıtlar okunuyor…"))
+        self.text.configure(state="disabled")
+        self.text.yview_moveto(0)
+
+    def refresh(self):
+        if self.pending is not None:
+            return
+        self.items = {}
+        self.show(self.page)
+        self.reload.configure(state="disabled")
+        threading.Thread(target=read_pages, args=(self.load, self.result), daemon=True).start()
+        self.pending = self.root.after(60, self.poll)
+
+    def poll(self):
+        try:
+            self.items = self.result.get_nowait()
+        except queue.Empty:
+            self.pending = self.root.after(60, self.poll)
+            return
+        self.pending = None
+        self.reload.configure(state="normal")
+        self.show(self.page)
+
+    def close(self):
+        if self.pending is not None:
+            self.root.after_cancel(self.pending)
+        self.root.destroy()
+
+
+def read_pages(loader, result):
+    # The worker never receives Tk objects.
+    result.put(loader())
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    Plaza(root)
+    root.mainloop()
