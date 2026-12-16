@@ -60,7 +60,10 @@ def read(path, digest):
     return data
 
 
-def artifact(db, root, producer, kind):
+def artifact(db, root, producer, kind, scope=SCOPE):
+    stage = PRODUCERS[kind]
+    if scope != SCOPE and kind == "search_results":
+        stage = "academy.review"
     item, = db.execute("""
         SELECT a.id,a.digest,t.inputs FROM tasks t
         JOIN artifacts a ON t.output_id=a.id AND a.producer=t.id
@@ -68,7 +71,7 @@ def artifact(db, root, producer, kind):
         JOIN artifact_blobs b ON b.digest=a.digest AND b.available=1
         WHERE t.project=? AND t.version=? AND t.id=? AND a.kind=? AND t.kind=?
           AND t.status='succeeded' AND a.status='verified' LIMIT 2
-    """, (*SCOPE, producer, kind, PRODUCERS[kind]))
+    """, (*scope, producer, kind, stage))
     ident, digest, inputs = item
     if not re.fullmatch("[0-9a-f]{64}", digest) or not re.fullmatch("[0-9a-f]{32}", ident):
         raise ValueError

@@ -119,6 +119,7 @@ def _claim(line):
 
 
 class Evidence:
+    request = None
     def __init__(self, project, root):
         self.scope = scope(project)
         self.files = {}
@@ -162,8 +163,9 @@ class Evidence:
 
     def stages(self, stage, snap, snapshot):
         inventory = pack(self.catalog)
-        catalog = stage("academy.catalog", "search_results", (), lambda *_: Result(inventory),
-                        inventory, params={"set": self.digest})
+        catalog = stage("academy.review" if self.request else "academy.catalog",
+                        "search_results", (), lambda *_: Result(inventory),
+                        inventory, params=self.request or {"set": self.digest})
         parents = (catalog, snap) if snap else (catalog,)
         scan = stage("forge.scan", "security_report", parents,
                      lambda data, _: Result(self._scan(data[1] if snap else None)), self._scan(snapshot))
@@ -229,20 +231,44 @@ class Evidence:
         return ("\n".join(lines) + "\n").encode()
 
 
-def assess(workspace, project, *, url=None, gate=None, ollama_model=None):
-    scope(project)
+def assess(workspace, project, *, url=None, gate=None, ollama_model=None, submission=None):
     workspace = _workspace(workspace)
-    evidence = Evidence(project, workspace / "inbox" / project)
+    if submission is None:
+        scope(project)
+        evidence = Evidence(project, workspace / "inbox" / project)
+    else:
+        from . import submission as bridge
+        ident, bound, params = submission
+        if (url is not None or ollama_model is not None or gate is not None
+                or workspace != bridge.workspace() or project != params["project"]):
+            raise ValueError
+        evidence = bridge.evidence(workspace, project)
+        if bridge.intent(project, params["goal"], evidence.digest) != (bound, params):
+            raise ValueError
+        gate = ApprovalGate({(*bound, "deliver"): {principal()}})
     if url is not None:
         return github_review(url, workspace, gate=gate, ollama_model=ollama_model, academy=evidence)
     store = ArtifactStore(workspace, max_artifact_bytes=4_000_000, max_read_bytes=6_000_000)
-    graph = TaskGraph(store, *evidence.scope)
+    graph = TaskGraph(store, *(bound if submission is not None else evidence.scope))
+    if submission is not None:
+        bridge.bind(graph, evidence, ident, params)
     identity = pack({"source": "academy/" + evidence.digest[:16], "sha256": evidence.digest})
     return _review(graph, workspace, gate, None, identity, evidence.digest,
                    ollama_model=ollama_model, academy=evidence)
 
 
 def main():
+    import sys
+    if sys.argv[1:2] == ["--submission"]:
+        from .submission import run
+        try:
+            if len(sys.argv) != 3:
+                raise ValueError
+            state, _ = run(sys.argv[2])
+        except (Exception, KeyboardInterrupt):
+            raise SystemExit("İnceleme durdu. Kayıt ve belgeleri kontrol edin.") from None
+        print(state.value)
+        raise SystemExit(0 if state == TaskStatus.SUCCEEDED else 1)
     parser = argparse.ArgumentParser(description="Academy + Scout + Forge")
     parser.add_argument("workspace")
     parser.add_argument("project")

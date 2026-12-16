@@ -119,8 +119,11 @@ class LegacyPlaza:
         self.clear('Personel sicili'); self.table(('Kimlik','Departman','Yetenek','Durum'),self.d.nexus.staff(1)); self.label(self.center,'Kayıtlı personel gösterilir. Harici ajan kurulumu henüz bağlı değil.',10,MUTED).pack(anchor='w')
     def system(self):
         self.clear('Sistem ve bağlantılar'); r=self.d.nexus.resources(1); self.label(self.center,f"CPU iş parçacığı: {r['cpu_threads']}\nBoş disk: {r['disk_free_bytes']/1024**3:.1f} GB\nEş zamanlı görev sınırı: 1\nRAM / VRAM: ölçülmüyor\nModel, Telegram ve sosyal hesaplar: bağlı değil",13).pack(anchor='w')
+NEW_TASK = "Yeni Görev"
+
+
 class Plaza:
-    """Read-only control center. No legacy desk or execution capabilities."""
+    """Demo viewer and local Academy submissions. Decisions stay in the terminal."""
     label = LegacyPlaza.label
     button = LegacyPlaza.button
 
@@ -136,19 +139,21 @@ class Plaza:
         self.links = {}
         root.title("TOM PLAZA  •  Kontrol Merkezi")
         root.geometry("1060x680")
-        root.minsize(760, 460)
+        root.minsize(840, 600)
         root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW", self.close)
         top = tk.Frame(root, bg=BG)
         top.pack(fill="x", padx=24, pady=20)
         self.label(top, "TOM PLAZA", 18, ACC).pack(side="left")
-        self.label(top, "KONTROL MERKEZİ    /    Salt okunur", 10, MUTED).pack(side="left", padx=22)
+        self.label(top, "KONTROL MERKEZİ    /    Onay terminalden", 10, MUTED).pack(side="left", padx=22)
         self.reload = self.button(top, "Yenile", self.refresh)
         self.reload.pack(side="right")
         nav = tk.Frame(root, bg=PANEL)
         nav.pack(side="left", fill="y", padx=(22, 0), pady=(0, 22))
-        self.label(nav, "İLK KULLANIM   /   demo", 10, MUTED).pack(anchor="w", padx=14, pady=18)
-        for page in PAGES:
+        self.label(nav, "ACADEMY", 10, MUTED).pack(anchor="w", padx=14, pady=10)
+        for page in (NEW_TASK, *PAGES):
+            if page == PAGES[0]:
+                self.label(nav, "DEMO   /   Salt okunur", 10, MUTED).pack(anchor="w", padx=14, pady=10)
             link = self.button(nav, page, lambda name=page: self.show(name))
             link.configure(font=("Segoe UI", 11), width=21)
             link.pack(fill="x", padx=8, pady=3)
@@ -158,9 +163,12 @@ class Plaza:
         pane.pack(fill="both", expand=True, padx=22, pady=(0, 22))
         self.heading = self.label(pane, "", 17)
         self.heading.pack(anchor="w", pady=(4, 14))
-        scroll = ttk.Scrollbar(pane)
+        self.form = AcademyForm(pane, self)
+        self.viewer = tk.Frame(pane, bg=PANEL)
+        self.viewer.pack(fill="both", expand=True)
+        scroll = ttk.Scrollbar(self.viewer)
         scroll.pack(side="right", fill="y")
-        self.text = tk.Text(pane, wrap="word", bg=PANEL, fg=FG, font=("Segoe UI", 11),
+        self.text = tk.Text(self.viewer, wrap="word", bg=PANEL, fg=FG, font=("Segoe UI", 11),
                             relief="flat", padx=18, pady=18, spacing3=4, cursor="arrow",
                             yscrollcommand=scroll.set)
         self.text.pack(fill="both", expand=True)
@@ -169,16 +177,26 @@ class Plaza:
 
     def show(self, page):
         self.page = page
+        form = getattr(self, "form", None)
+        if form:
+            if page == NEW_TASK:
+                form.panel.pack(before=self.viewer, fill="x")
+            else:
+                form.panel.pack_forget()
         self.heading.configure(text=page)
         for key, link in self.links.items():
             link.configure(bg=ACC if key == page else "#292c36", fg=BG if key == page else FG)
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
-        self.text.insert("1.0", self.items.get(page, "Kayıtlar okunuyor…"))
+        message = form.message if page == NEW_TASK else self.items.get(page, "Kayıtlar okunuyor…")
+        self.text.insert("1.0", message)
         self.text.configure(state="disabled")
         self.text.yview_moveto(0)
 
     def refresh(self):
+        if self.page == NEW_TASK:
+            self.form.submit("list")
+            return
         if self.pending is not None:
             return
         self.items = {}
@@ -198,9 +216,92 @@ class Plaza:
         self.show(self.page)
 
     def close(self):
+        if getattr(self, "form", None):
+            self.form.close()
         if self.pending is not None:
             self.root.after_cancel(self.pending)
         self.root.destroy()
+
+
+class AcademyForm:
+    def __init__(self, pane, view):
+        from mas.tasks.submission import Terminal
+        self.view = view
+        self.terminal = Terminal()
+        self.result = queue.Queue(maxsize=1)
+        self.timer = self.saved = None
+        self.message = "Proje adını girin. Kayıtları görmek için Yenile seçin."
+        self.panel = tk.Frame(pane, bg=BG)
+        view.label(self.panel, "Proje adı  ·  .tom-review/inbox/ altındaki TXT veya MD klasörü",
+                   10, MUTED).pack(anchor="w")
+        self.project = tk.Entry(self.panel, font=("Segoe UI", 11))
+        self.project.pack(fill="x", pady=(4, 10))
+        view.label(self.panel, "Amaç  ·  Yerel kayıtta saklanır. Standart incelemeyi değiştirmez.",
+                   10, MUTED).pack(anchor="w")
+        self.goal = tk.Text(self.panel, height=3, font=("Segoe UI", 11), wrap="word")
+        self.goal.pack(fill="x", pady=4)
+        row = tk.Frame(self.panel, bg=BG)
+        row.pack(fill="x", pady=(6, 12))
+        self.save = view.button(row, "Görev Oluştur", lambda: self.submit("save"))
+        self.start = view.button(row, "İncelemeyi başlat", lambda: self.submit("start"))
+        self.save.pack(side="left")
+        self.start.pack(side="left", padx=10)
+        self.start.configure(state="disabled")
+
+    def submit(self, action):
+        if self.timer is not None:
+            return
+        project = self.project.get()
+        goal = self.goal.get("1.0", "end-1c")
+        if action == "save":
+            self.saved = None
+        for widget in (self.save, self.start, self.project, self.goal):
+            widget.configure(state="disabled")
+        self.message = "Yerel kayıtlar kontrol ediliyor…"
+        self.view.show(NEW_TASK)
+        args = (self.result, self.terminal, action, project, goal, self.saved)
+        threading.Thread(target=submission_worker, args=args, daemon=True).start()
+        self.timer = self.panel.after(80, self.poll)
+
+    def poll(self):
+        try:
+            self.message, self.saved = self.result.get_nowait()
+        except queue.Empty:
+            self.timer = self.panel.after(80, self.poll)
+            return
+        self.timer = None
+        for widget in (self.save, self.project, self.goal):
+            widget.configure(state="normal")
+        if self.saved:
+            self.start.configure(state="normal")
+        if self.view.page == NEW_TASK:
+            self.view.show(NEW_TASK)
+
+    def close(self):
+        if self.timer is not None:
+            self.panel.after_cancel(self.timer)
+
+
+def submission_worker(result, terminal, action, project, goal, saved):
+    from mas.tasks import submission
+    try:
+        if action == "save":
+            saved = submission.save(project, goal)
+            message = ("Kayıt hazır. Bu işlem incelemeyi başlatmadı.\n"
+                       + submission.history(project, saved))
+        elif action == "start" and saved:
+            terminal.start(project, goal, saved)
+            message = "Terminal açıldı. Onay terminalden verilir. Sonucu görmek için Yenile seçin."
+            saved = None
+        elif action == "list":
+            message = submission.history(project)
+        else:
+            raise ValueError
+    except Exception:
+        message = ("İşlem yapılamadı. Projeyi, belgeleri ve açık terminali kontrol edin. "
+                   "Amaç veya belgeler değiştiyse yeniden kaydedin. Teslim kararları tekrarlanmaz.")
+        saved = None
+    result.put((message, saved))
 
 
 def read_pages(loader, result):
