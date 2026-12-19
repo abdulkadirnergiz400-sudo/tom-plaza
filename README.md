@@ -1,5 +1,7 @@
 # TOM Plaza — Local-first multi-agent AI orchestration
 
+[Scout teslim onayına güvenli dönüş](docs/TESLIM_KURTARMA.md)
+
 [Scout ile herkese açık GitHub deposu inceleme ve üç ayrı terminal izni](docs/SCOUT_GOREV.md)
 
 [Gerçek Görevler panosu ve bekleyen istekleri sürdürme](docs/GERCEK_GOREVLER.md)

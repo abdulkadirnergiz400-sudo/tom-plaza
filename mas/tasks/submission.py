@@ -122,17 +122,17 @@ def run(ident):
     return assess(root, params["project"], submission=(ident, scope, params))
 
 
-def _spawn(ident, *, scout=False):
+def _spawn(ident, *, scout=False, delivery=False):
     if sys.platform != "win32" or not HEX.fullmatch(ident):
         raise PermissionError
     exe = doctor.ROOT / ".venv" / "Scripts" / "python.exe"
     if Path(sys.executable) != _check_path(exe) or not exe.is_file():
         raise PermissionError
-    module = "scout_ui" if scout else "academy_review"
+    module = "delivery_recovery" if delivery else "scout_ui" if scout else "academy_review"
     _check_path(doctor.ROOT / "mas/tasks" / (module + ".py"))
     return subprocess.Popen(  # nosec B603 - checked venv, static module, hex identifier only
         [str(exe), "-E", "-s", "-B", "-X", "utf8", "-m", "mas.tasks." + module,
-         "--submission", ident], cwd=doctor.ROOT, shell=False, close_fds=True,
+         "--delivery" if delivery else "--submission", ident], cwd=doctor.ROOT, shell=False, close_fds=True,
         creationflags=subprocess.CREATE_NEW_CONSOLE)
 
 
@@ -161,6 +161,21 @@ class Terminal:
             if expected is not None and expected != record:
                 raise ValueError
             self.process = _spawn(ident, scout=True)
+        finally:
+            self.lock.release()
+
+    def delivery(self, ident):
+        from .delivery_recovery import idle, review
+        if not self.lock.acquire(blocking=False):
+            raise RuntimeError("Terminal busy")
+        try:
+            if self.process is not None and self.process.poll() is None:
+                raise RuntimeError("Terminal busy")
+            root = workspace()
+            review(root, ident)
+            if not idle(root):
+                raise PermissionError
+            self.process = _spawn(ident, delivery=True)
         finally:
             self.lock.release()
 

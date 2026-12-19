@@ -126,6 +126,8 @@ class TaskGraph:
     def __init__(self, store, project, app_version):
         self.store = store
         self.scope = (_name(project), _name(app_version))
+        if store.existing_only:
+            return
         # executescript implicitly commits the transaction opened by _write.
         with store._write() as db:
             for sql in _SCHEMA.split(";"):

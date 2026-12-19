@@ -25,6 +25,7 @@ class Entry:
     stages: tuple
     receipt: str = ""
     scout: bool = False
+    delivery_ready: bool = False
 
     @property
     def pending(self):
@@ -163,9 +164,14 @@ def resume(terminal, selected):
     terminal.start(current.project, params["goal"], current.ident)
 
 
-def work(result, filters, terminal, selected=None):
+def work(result, filters, terminal, selected=None, delivery=False):
     try:
-        if selected is not None:
+        if delivery:
+            if not selected or not selected.scout or not selected.delivery_ready:
+                raise PermissionError
+            terminal.delivery(selected.ident)
+            result.put(([], False, "Teslim terminali açıldı. Yeni karar sonrası yenileyin."))
+        elif selected is not None:
             resume(terminal, selected)
             message = "Terminal açıldı. Onay terminalden verilir. İşlem bitince yenileyin."
             result.put(([], False, message))
