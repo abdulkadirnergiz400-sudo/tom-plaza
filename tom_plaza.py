@@ -289,7 +289,7 @@ class DirectorateForm:
                      "Bu yalnızca bir önizlemedir. Hiçbir görev oluşturulmadı.", ""]
             for i, step in enumerate(plan.steps, 1):
                 lines.append(f"{i}. {step.department} · {step.action} — {step.permission}")
-            self.message = "\\n".join(lines)
+            self.message = "\n".join(lines)
         except (ValueError, TypeError, OSError):
             self.message = "Kaynak veya şablon geçersiz. Proje adını ya da public GitHub URL'sini kontrol edin."
         if self.view.page == DIRECTORATE:
