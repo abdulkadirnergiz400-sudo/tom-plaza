@@ -288,16 +288,24 @@ class TaskBoard:
         self.previous = view.button(actions, "Önceki", lambda: self.request(offset=self.offset-board.LIMIT))
         self.next = view.button(actions, "Sonraki", lambda: self.request(offset=self.offset+board.LIMIT))
         self.resume = view.button(actions, "Terminalde devam et", self.continue_task)
+        self.delivery = view.button(actions, "Teslim onayına dön", self.return_delivery)
         self.previous.pack(side="left")
         self.next.pack(side="left", padx=6)
         self.resume.pack(side="right")
+        self.delivery.pack(side="right", padx=6)
+
+    def return_delivery(self):
+        keys = self.table.selection()
+        row = self.entries.get(keys[0]) if keys else None
+        if row and row.scout and row.delivery_ready:
+            self.request(selected=row, delivery=True)
 
     def continue_task(self):
         selected = self.table.selection()
         if selected and selected[0] in self.entries and self.entries[selected[0]].pending:
             self.request(selected=self.entries[selected[0]])
 
-    def request(self, offset=None, selected=None):
+    def request(self, offset=None, selected=None, delivery=False):
         if self.timer is not None:
             return
         if offset is not None:
@@ -306,12 +314,12 @@ class TaskBoard:
         self.keep = self.table.selection()
         self.entries.clear()
         self.table.delete(*self.table.get_children())
-        for widget in (*self.filters, self.previous, self.next, self.resume):
+        for widget in (*self.filters, self.previous, self.next, self.resume, self.delivery):
             widget.configure(state="disabled")
         self.message = ""
         self.summary.configure(text="Kontrol ediliyor…")
         self.view.show(BOARD)
-        args = (self.result, filters, self.view.form.terminal, selected)
+        args = (self.result, filters, self.view.form.terminal, selected, delivery)
         threading.Thread(target=self.api.work, args=args, daemon=True).start()
         self.timer = self.panel.after(80, self.poll)
 
@@ -347,6 +355,8 @@ class TaskBoard:
         row = self.entries[keys[0]]
         self.message = row.detail()
         self.resume.configure(state="normal" if row.pending else "disabled")
+        if hasattr(self, "delivery"):
+            self.delivery.configure(state="normal" if row.scout and row.delivery_ready else "disabled")
         if self.view.page == BOARD:
             self.view.show(BOARD)
 

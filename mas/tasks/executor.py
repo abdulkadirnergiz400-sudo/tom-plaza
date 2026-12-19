@@ -40,7 +40,7 @@ class TaskExecutor:
                 raise TypeError("Invalid handler registration")
             ArtifactKind(handler.output)
 
-    def _claim(self, task, handler, owner):
+    def _claim(self, task, handler, owner, *, recheck=None):
         graph = self.graph
         gated = task.requires_approval or not handler.pure
         decision = None
@@ -71,6 +71,8 @@ class TaskExecutor:
                         or decision.action not in ("approved", "rejected")):
                     graph._event(db, now, "permission_denied")
                     return False
+                if recheck is not None:
+                    recheck()
                 db.execute("""INSERT INTO operator_decisions
                     (project,version,task_id,attempt,operator_hash,decision) VALUES (?,?,?,?,?,?)""",
                            (*graph.scope, now.id, attempt, decision.operator_hash, decision.action))
@@ -122,6 +124,22 @@ class TaskExecutor:
                 reason = "handler_error"
             with graph.store._write() as db:
                 stop(graph, db, task.id, owner, reason)
+
+    def resume_delivery(self, ident, recheck, notice):
+        """Limit this invocation to one waiting delivery, never recover other claims."""
+        graph = self.graph
+        handler = self.handlers["deliver"]
+        with exclusive(graph.store):
+            recheck()
+            task = graph.get(ident)
+            if (task.kind != "deliver" or not task.requires_approval or handler.pure
+                    or task.status != S.AWAITING_APPROVAL or self.gate is None):
+                raise InvalidTransition("Not a waiting delivery")
+            notice()
+            owner = uuid4().hex
+            if self._claim(task, handler, owner, recheck=recheck):
+                self._execute(task, handler, owner)
+            return graph.get(ident)
 
     def run(self, *, max_steps=100, only=None):
         """Run serially. An unavailable gate or handler never starts a task."""

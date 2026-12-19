@@ -7,7 +7,7 @@ from mas.artifacts import ArtifactStore
 from . import github_source as gh, submission as sub, control_center as center
 from .graph import TaskGraph
 from .models import Task
-from .review_source import pack, sha, inspect, index, render
+from .review_source import pack, sha
 
 PREFIX = "scout-ui-"
 VERSION = "public-v1-"
@@ -94,32 +94,55 @@ def _decision(db, scope, task, status, gated):
     decision = "rejected" if status == "cancelled" else "approved"
     if rows != [(sha(sub.principal().encode()), decision, 1)]:
         raise ValueError
-    events = db.execute("""SELECT event FROM execution_events WHERE task_id=? AND attempt=1
-                           ORDER BY seq LIMIT 8""", (task,)).fetchall()
+    events = [row[0] for row in db.execute("""SELECT event FROM execution_events WHERE task_id=? AND attempt=1
+                           ORDER BY seq LIMIT 1030""", (task,))]
+    if db.execute("SELECT kind FROM tasks WHERE id=?", (task,)).fetchone() == ("deliver",):
+        # Terminal EOF or an invalid nonce is not a decision. Only those events
+        # may occur between the original delivery prompt and a later decision.
+        start = 1
+        while start < len(events) and events[start] == "permission_denied":
+            start += 1
+        events = events[:1] + events[start:]
     expected = ["approval_required", decision, "cancelled" if decision == "rejected" else "external_intent"]
-    if [e[0] for e in events[:3]] != expected or (status == "succeeded" and events[-1] != ("succeeded",)):
+    if events[:3] != expected or (status == "succeeded" and events != expected + ["succeeded"]):
         raise ValueError
 
 
-def _verify(root, scope, ids, chain, data, params):
-    pin, snapshot, scan, docs, report, validation, manifest = data
+def _bundle(root, scope, ids, chain, data, params):
+    """Reconstruct delivery bytes from verified, persisted outputs only."""
+    pin, snapshot, scan, docs, report, validation = data
     source = dict(json.loads(pin), source=params["url"], sha256=sha(snapshot),
                   files=gh.inventory(snapshot), excluded=[], intent=params["intent"])
-    if (inspect(snapshot) != scan or index(snapshot) != docs or render(pack(source), scan, docs) != report
-            or validation != pack({"report": sha(report), "valid": True, "publication": False})):
+    if (len(report) > 64000 or not report or
+            validation != pack({"report": sha(report), "valid": True, "publication": False})):
+        raise ValueError
+    header = report.decode("utf-8").splitlines()
+    if (header[:7] != ["# GitHub proje incelemesi", "", "Kaynak: `" + source["url"] + "`",
+                       "Commit: `" + source["commit"] + "`", "",
+                       "İlk metadata alımı (UTC): " + source["fetched_utc"], ""]
+            or "Snapshot SHA-256: `" + source["sha256"] + "`" not in header):
         raise ValueError
     folder = root / "deliveries" / sha(pack([scope, params["intent"]]))
     target = folder / "rapor.md"
     expected = pack({"source": source, "sources": json.loads(docs)["sources"],
                      "license": json.loads(docs)["license"], "forge": json.loads(scan),
-                     "artifacts": chain[:-1], "kind": "delivery_manifest", "producer": ids[-1],
-                     "inputs": chain[-1]["inputs"], "status": "delivered", "publication": False,
+                     "artifacts": chain, "kind": "delivery_manifest", "producer": ids[-1],
+                     "inputs": [row["id"] for row in chain[-2:]], "status": "delivered", "publication": False,
                      "report_path": target.relative_to(root).as_posix(), "report_sha256": sha(report)})
+    if len(expected) > 65536:
+        raise ValueError
+    return folder, source, expected
+
+
+def _verify(root, scope, ids, chain, data, params):
+    folder, source, expected = _bundle(root, scope, ids, chain[:-1], data[:-1], params)
+    report, manifest = data[4], data[6]
+    target = folder / "rapor.md"
     if (manifest != expected or center.read(folder / "manifest.json", sha(expected)) != expected
             or center.read(target, sha(report)) != report):
         raise ValueError
     return (f"Doğrulandı · Önizleme yok\nCommit  {source['commit']}\nUTC  {source['fetched_utc']}"
-            f"\nRapor SHA-256  {sha(report)}\n{folder.relative_to(root).as_posix()}/"
+            f"\nRapor SHA-256  {sha(report)}\nManifest SHA-256  {sha(manifest)}\n{folder.relative_to(root).as_posix()}/"
             "\nrapor.md · manifest.json")
 
 
@@ -133,13 +156,16 @@ def entry(db, root, ident):
                      (("Scout", "Kayıt doğrulanamadı", "Hata"),), scout=True)
 
 
-def _stages(db, root, ident, scope, plan_params, states):
+def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
     from .board import Entry
     rows = db.execute("""SELECT id,kind,status,output_id,updated_at,inputs,params,params_hash,
         requires_approval,max_retries,retries FROM tasks WHERE project=? AND version=?
         ORDER BY rowid LIMIT 8""", scope).fetchall()
     if not 1 <= len(rows) <= 7 or rows[0][0] != ident:
         raise ValueError
+    waiting = len(rows) == 7 and rows[-1][2] == "awaiting_approval"
+    if recovery and not waiting:
+        raise PermissionError
     stages, ids, chain, data, stamps = [], [], [], [], []
     receipt = ""
     fetch_params = None
@@ -182,6 +208,17 @@ def _stages(db, root, ident, scope, plan_params, states):
         elif output is not None:
             raise ValueError
         stages.append(("Forge" if i == 2 else "Scout", LABELS[i], label))
+    eligible = False
+    if waiting:
+        from .delivery_recovery import prepare, idle
+        plan = prepare(db, root, scope, ids, chain, data, fetch_params)
+        if recovery:
+            return plan
+        eligible = idle(root)
+        receipt = ("Yalnız yerel teslim bekliyor. Teslim onayına dön ile yeni terminal açın."
+                   if eligible else "Başka işlem açık. Terminali kontrol edip yenileyin.")
+    elif stages[-1][2] == "Onay bekliyor":
+        receipt = "Ağ izni bekliyor. Teslim onayına dön kullanılamaz."
     state = stages[-1][2]
     if state == "Tamamlandı" and not receipt:
         state = "Kesildi"
@@ -189,7 +226,7 @@ def _stages(db, root, ident, scope, plan_params, states):
         if db.execute("SELECT 1 FROM execution_events WHERE task_id=? LIMIT 1", (ident,)).fetchone():
             raise ValueError
     return Entry(ident, "Scout · " + scope[0][len(PREFIX):][:10], max(stamps), state,
-                 tuple(stages), receipt, scout=True)
+                 tuple(stages), receipt, scout=True, delivery_ready=eligible)
 
 
 if __name__ == "__main__":

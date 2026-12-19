@@ -92,7 +92,8 @@ def _digest(path):
 
 
 class ArtifactStore:
-    def __init__(self, root, *, max_artifact_bytes=256 * 1024**2, max_read_bytes=8 * 1024**2):
+    def __init__(self, root, *, max_artifact_bytes=256 * 1024**2, max_read_bytes=8 * 1024**2,
+                 existing_only=False):
         for limit in (max_artifact_bytes, max_read_bytes):
             if type(limit) is not int or limit <= 0:
                 raise ValueError("Byte limits must be positive integers")
@@ -103,6 +104,13 @@ class ArtifactStore:
         self.directory = root / "artifacts"
         self.tmp = self.directory / "tmp"
         self.quarantine = self.directory / "quarantine"
+        self.existing_only = existing_only
+        if existing_only:
+            # A targeted delivery must not run repository-wide startup recovery.
+            if not _check_path(self.db).is_file() or not _check_path(self.tmp).is_dir():
+                raise IntegrityError("Existing workspace required")
+            self.recovery = None
+            return
         for directory in (self.db.parent, self.tmp, self.quarantine):
             _check_path(directory).mkdir(parents=True, exist_ok=True)
         with _WRITER, self._connection() as db:
@@ -114,7 +122,8 @@ class ArtifactStore:
     def _connection(self):
         for suffix in ("", "-wal", "-shm", "-journal"):
             _check_path(self.db.with_name(self.db.name + suffix))
-        with closing(sqlite3.connect(self.db, timeout=5)) as db:
+        path = self.db.as_uri() + "?mode=rw" if self.existing_only else self.db
+        with closing(sqlite3.connect(path, timeout=5, uri=self.existing_only)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA synchronous=NORMAL")
