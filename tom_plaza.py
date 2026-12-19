@@ -364,12 +364,20 @@ class AcademyForm:
         self.timer = self.saved = None
         self.message = "Proje adını girin. Kayıtları görmek için Yenile seçin."
         self.panel = tk.Frame(pane, bg=BG)
-        view.label(self.panel, "Proje adı  ·  .tom-review/inbox/ altındaki TXT veya MD klasörü",
-                   10, MUTED).pack(anchor="w")
+        self.kind = ttk.Combobox(self.panel, values=("Academy", "Scout · Herkese açık GitHub"),
+                                 state="readonly", width=32)
+        self.kind.current(0)
+        self.kind.pack(anchor="w", pady=(0, 6))
+        self.kind.bind("<<ComboboxSelected>>", self.change_kind)
+        self.source_label = view.label(self.panel, "Proje adı  ·  .tom-review/inbox/ altındaki TXT veya MD klasörü",
+                                       10, MUTED)
+        self.source_label.pack(anchor="w")
         self.project = tk.Entry(self.panel, font=("Segoe UI", 11))
         self.project.pack(fill="x", pady=(4, 10))
-        view.label(self.panel, "Amaç  ·  Yerel kayıtta saklanır. Standart incelemeyi değiştirmez.",
-                   10, MUTED).pack(anchor="w")
+        self.goal_label = view.label(self.panel,
+                                     "Amaç  ·  Yerel kayıtta saklanır. Standart incelemeyi değiştirmez.",
+                                     10, MUTED)
+        self.goal_label.pack(anchor="w")
         self.goal = tk.Text(self.panel, height=3, font=("Segoe UI", 11), wrap="word")
         self.goal.pack(fill="x", pady=4)
         row = tk.Frame(self.panel, bg=BG)
@@ -380,6 +388,21 @@ class AcademyForm:
         self.start.pack(side="left", padx=10)
         self.start.configure(state="disabled")
 
+    def change_kind(self, event=None):
+        scout = self.kind.current() == 1
+        self.saved = None
+        self.start.configure(state="disabled")
+        self.project.delete(0, "end")
+        self.goal.delete("1.0", "end")
+        self.source_label.configure(text="Public GitHub URL  ·  https://github.com/owner/repo"
+                                    if scout else "Proje adı  ·  .tom-review/inbox/ altındaki TXT veya MD klasörü")
+        self.goal_label.configure(text="Amaç (isteğe bağlı)  ·  Yalnız yerel özeti saklanır."
+                                  if scout else "Amaç  ·  Yerel kayıtta saklanır. Standart incelemeyi değiştirmez.")
+        self.message = ("Kayıt sırasında bağlantı kurulmaz. Meta bilgileri, commit içeriği ve teslim "
+                        "için terminalde ayrı ayrı izin verilir." if scout else
+                        "Proje adını girin. Kayıtları görmek için Yenile seçin.")
+        self.view.show(NEW_TASK)
+
     def submit(self, action):
         if self.timer is not None:
             return
@@ -387,12 +410,14 @@ class AcademyForm:
         goal = self.goal.get("1.0", "end-1c")
         if action == "save":
             self.saved = None
+        self.kind.configure(state="disabled")
         for widget in (self.save, self.start, self.project, self.goal):
             widget.configure(state="disabled")
         self.message = "Yerel kayıtlar kontrol ediliyor…"
         self.view.show(NEW_TASK)
         args = (self.result, self.terminal, action, project, goal, self.saved)
-        threading.Thread(target=submission_worker, args=args, daemon=True).start()
+        worker = scout_worker if self.kind.current() == 1 else submission_worker
+        threading.Thread(target=worker, args=args, daemon=True).start()
         self.timer = self.panel.after(80, self.poll)
 
     def poll(self):
@@ -402,6 +427,7 @@ class AcademyForm:
             self.timer = self.panel.after(80, self.poll)
             return
         self.timer = None
+        self.kind.configure(state="readonly")
         for widget in (self.save, self.project, self.goal):
             widget.configure(state="normal")
         if self.saved:
@@ -412,6 +438,35 @@ class AcademyForm:
     def close(self):
         if self.timer is not None:
             self.panel.after_cancel(self.timer)
+
+
+def scout_worker(result, terminal, action, url, goal, saved):
+    from mas.tasks import scout_ui as scout
+    try:
+        plan = scout.plan(url, goal)
+        if action == "start" and saved:
+            terminal.scout(saved, plan)
+            message = "Terminal açıldı. Üç ayrı izin gerekir. Gerçek Görevler ekranını yenileyin."
+            saved = None
+        elif action in ("list", "save"):
+            if action == "save":
+                saved = scout.save(url, goal)
+            root = scout.sub.workspace()
+            with scout.sub.reader(root) as db:
+                row = db.execute("""SELECT id FROM tasks WHERE project=? AND version=?
+                                    AND kind='scout.resolve' LIMIT 1""", plan[0]).fetchone()
+                if not row:
+                    raise ValueError
+                item = scout.entry(db, root, row[0])
+            message = ("Yerel kayıt · Ağ isteği yapılmadı.\n" if action == "save" else "") + item.detail()
+            saved = item.ident if item.pending else None
+        else:
+            raise ValueError
+    except Exception:
+        message = ("Scout işlemi yapılamadı. URL biçimini ve açık terminali kontrol edin. "
+                   "Kayıtları Gerçek Görevler ekranından inceleyin.")
+        saved = None
+    result.put((message, saved))
 
 
 def submission_worker(result, terminal, action, project, goal, saved):

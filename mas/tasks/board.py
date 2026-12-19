@@ -9,7 +9,7 @@ from .review_source import sha, pack
 
 LIMIT = 100
 KINDS = (sub.KIND, "forge.scan", "academy.index", "review.summary", "validate", "deliver")
-DEPARTMENTS = ("Tümü", "Academy", "Forge")
+DEPARTMENTS = ("Tümü", "Academy", "Forge", "Scout")
 STATES = ("Tümü", "Bekliyor", "Onay bekliyor", "Tamamlandı", "Hata", "Kesildi",
           "Reddedildi", "Çalışıyor", "Engelli", "İptal edildi")
 LABELS = dict(STATUS, failed="Hata")
@@ -24,6 +24,7 @@ class Entry:
     state: str
     stages: tuple
     receipt: str = ""
+    scout: bool = False
 
     @property
     def pending(self):
@@ -106,19 +107,24 @@ def page(department="Tümü", state="Tümü", offset=0):
     root = sub.workspace()
     path = root / "data/tom_core.db"
     if not path.exists():
-        return [], False, "Gerçek Academy kaydı yok. Yeni Görev ile başlayın."
+        return [], False, "Gerçek görev kaydı yok. Yeni Görev ile başlayın."
     items = []
     hidden = False
     with sub.reader(root) as db:
-        rows = db.execute("""SELECT a.id, MAX(t.updated_at) AS stamp, a.rowid FROM tasks a
+        rows = db.execute("""SELECT a.id, MAX(t.updated_at) AS stamp, a.kind FROM tasks a
             JOIN tasks t ON a.project=t.project AND a.version=t.version
-            WHERE a.kind='academy.review' AND length(a.id)=64
+            WHERE (a.kind='academy.review' OR (a.kind='scout.resolve' AND a.project GLOB 'scout-ui-*'))
+              AND length(a.id)=64
             GROUP BY a.rowid ORDER BY stamp DESC,a.rowid DESC LIMIT ? OFFSET ?""",
                           (LIMIT + 1, offset)).fetchall()
-        for ident, _, _ in rows[:LIMIT]:
+        for ident, _, kind in rows[:LIMIT]:
             try:
-                item = inspect(db, root, ident)
-            except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+                if kind == "scout.resolve":
+                    from .scout_ui import entry
+                    item = entry(db, root, ident)
+                else:
+                    item = inspect(db, root, ident)
+            except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError, IndexError):
                 hidden = True
                 continue
             if department == "Tümü":
@@ -133,7 +139,7 @@ def page(department="Tümü", state="Tümü", offset=0):
     if items:
         message += "  ·  Son güncelleme: " + items[0].project
     if not rows:
-        message = "Bu sayfada Academy kaydı yok."
+        message = "Bu sayfada görev kaydı yok."
     elif not items:
         message = "Bu sayfada gösterilebilen eşleşme yok."
     if hidden:
@@ -144,6 +150,9 @@ def page(department="Tümü", state="Tümü", offset=0):
 def resume(terminal, selected):
     if not selected.pending:
         raise ValueError
+    if selected.scout:
+        terminal.scout(selected.ident)
+        return
     root = sub.workspace()
     with sub.reader(root) as db:
         current = inspect(db, root, selected.ident)

@@ -1,5 +1,7 @@
 # TOM PLAZA • Gerçek görevleri izleme ve sürdürme
 
+Sprint 12 ile aynı panoda [Scout araştırmaları](SCOUT_GOREV.md) da görünür. Scout satırlarında adres yerine kısa proje kimliği kullanılır. Scout için yedi aşama ve üç ayrı terminal kararı vardır.
+
 ## Açılış
 
 Sprint 10 görevlerinizi oluşturduğunuz **aynı proje kopyasında ve aynı Windows hesabıyla** çalışın. Mevcut belgeler ve teslimler yerel çalışma alanına aittir. Yeni kurulum için [Windows kılavuzunu](WINDOWS_TR.md) izleyin. PowerShell'de proje kökünden çalıştırın.
@@ -17,7 +19,7 @@ Açılışta **Gerçek Görevler** seçilir. Genel Durum özetinde o sayfadaki i
 - Her satır bir Academy isteğidir. Proje, kısa istek kimliği, son durum ve UTC güncelleme zamanı görünür. Aynı adlı kayıtları kimlikleriyle ayırın. Ayrıntı için satıra tıklayın.
 - Sıralama son aşama güncellemesine göre yeniden eskiye yapılır. Her sayfada en fazla 100 aday kayıt incelenir. **Önceki** ve **Sonraki** ile sayfa değiştirin. Kapsam doğrulaması ve filtreler sayfa içinde uygulanır. Boş bir sayfa sonraki sayfaların boş olduğunu göstermez.
 - **Bölüm → Tümü** ile seçilen durum isteğin genel durumudur. **Academy** veya **Forge** seçildiğinde durum, ilgili bölümün aşamalarından en az birine uygulanır. Örneğin taraması bitmiş bir istek hâlâ teslim onayı bekleyebilir. Satır son durumu, ayrıntı paneli aşamaları gösterir.
-- Bu sürümün yerel Academy sözleşmesinde Scout aşaması yoktur. Ağ sorgusu veya model çalıştırma başlatılmaz.
+- Yerel Academy akışında Scout aşaması yoktur. Scout filtresi yalnız kayıtlı GitHub araştırmalarını gösterir. Filtreleme ve yenileme ağ çağrısı yapmaz.
 - **Yenile** aktif ekranın kayıtlarını tekrar okur. Aynı sayfada kalıyorsa seçilen kimlik korunur. Yeni oluşturduğunuz isteği görmek için Gerçek Görevler'e dönün, ilk sayfaya geçin ve yenileyin.
 
 ## Bekleyen isteği sürdürme

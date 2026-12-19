@@ -48,8 +48,7 @@ def regular(path, limit):
     return info
 
 
-def read(path, digest):
-    limit = 65536
+def read(path, digest, *, limit=65536):
     info = regular(path, limit)
     with path.open("rb") as stream:
         if not os.path.samestat(info, os.fstat(stream.fileno())):
@@ -61,9 +60,14 @@ def read(path, digest):
 
 
 def artifact(db, root, producer, kind, scope=SCOPE):
-    stage = PRODUCERS[kind]
-    if scope != SCOPE and kind == "search_results":
+    scout = scope[0].startswith("scout-ui-")
+    if scout:
+        stage = {**PRODUCERS, "search_results": "scout.resolve",
+                 "repo_snapshot": "scout.fetch", "indexed_text": "docs.index"}[kind]
+    elif scope != SCOPE and kind == "search_results":
         stage = "academy.review"
+    else:
+        stage = PRODUCERS[kind]
     item, = db.execute("""
         SELECT a.id,a.digest,t.inputs FROM tasks t
         JOIN artifacts a ON t.output_id=a.id AND a.producer=t.id
@@ -75,7 +79,8 @@ def artifact(db, root, producer, kind, scope=SCOPE):
     ident, digest, inputs = item
     if not re.fullmatch("[0-9a-f]{64}", digest) or not re.fullmatch("[0-9a-f]{32}", ident):
         raise ValueError
-    data = read(root / "artifacts" / digest[:2] / digest, digest)
+    limit = 4_000_000 if scout and kind == "repo_snapshot" else 65536
+    data = read(root / "artifacts" / digest[:2] / digest, digest, limit=limit)
     return ident, digest, json.loads(inputs), data
 
 
