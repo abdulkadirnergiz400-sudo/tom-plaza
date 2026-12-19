@@ -48,6 +48,10 @@ class ApprovalGate:
             raise PermissionError("Interactive terminal required")
         nonce = secrets.token_hex(4)
         attempt = task.retries + 1
+        if scope[0].startswith("scout-ui-"):
+            display_notice({"scout.resolve": "Scout · Meta bilgileri izni",
+                            "scout.fetch": "Scout · Commit içeriği izni",
+                            "deliver": "Teslim izni"}[task.kind])
         if task.kind == "ollama.suggest":
             from .ollama import allowed
             print("Yerel Ollama 127.0.0.1:11434 |", allowed(task.params["model"]))
