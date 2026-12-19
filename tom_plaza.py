@@ -119,6 +119,7 @@ class LegacyPlaza:
         self.clear('Personel sicili'); self.table(('Kimlik','Departman','Yetenek','Durum'),self.d.nexus.staff(1)); self.label(self.center,'Kayıtlı personel gösterilir. Harici ajan kurulumu henüz bağlı değil.',10,MUTED).pack(anchor='w')
     def system(self):
         self.clear('Sistem ve bağlantılar'); r=self.d.nexus.resources(1); self.label(self.center,f"CPU iş parçacığı: {r['cpu_threads']}\nBoş disk: {r['disk_free_bytes']/1024**3:.1f} GB\nEş zamanlı görev sınırı: 1\nRAM / VRAM: ölçülmüyor\nModel, Telegram ve sosyal hesaplar: bağlı değil",13).pack(anchor='w')
+DIRECTORATE = "Genel Müdürlük"
 NEW_TASK = "Yeni Görev"
 BOARD = "Gerçek Görevler"
 
@@ -152,7 +153,7 @@ class Plaza:
         nav = tk.Frame(root, bg=PANEL)
         nav.pack(side="left", fill="y", padx=(22, 0), pady=(0, 22))
         self.label(nav, "PROJELERİM", 10, MUTED).pack(anchor="w", padx=14, pady=10)
-        for page in (BOARD, NEW_TASK, *PAGES):
+        for page in (BOARD, NEW_TASK, DIRECTORATE, *PAGES):
             if page == PAGES[0]:
                 self.label(nav, "DEMO   /   Salt okunur", 10, MUTED).pack(anchor="w", padx=14, pady=10)
             link = self.button(nav, page, lambda name=page: self.show(name))
@@ -164,6 +165,7 @@ class Plaza:
         self.heading = self.label(pane, "", 17)
         self.heading.pack(anchor="w", pady=(4, 14))
         self.form = AcademyForm(pane, self)
+        self.directorate = DirectorateForm(pane, self)
         self.board = TaskBoard(pane, self)
         self.viewer = tk.Frame(pane, bg=PANEL)
         self.viewer.pack(fill="both", expand=True)
@@ -190,8 +192,14 @@ class Plaza:
                 form.panel.pack(before=self.viewer, fill="x")
             else:
                 form.panel.pack_forget()
+        directorate = getattr(self, "directorate", None)
+        if directorate:
+            if page == DIRECTORATE:
+                directorate.panel.pack(before=self.viewer, fill="x")
+            else:
+                directorate.panel.pack_forget()
         title = "Genel Durum  /  Gerçek Görevler" if page == BOARD else page
-        if board and page not in (BOARD, NEW_TASK):
+        if board and page not in (BOARD, NEW_TASK, DIRECTORATE):
             title = "Demo  /  " + page
         self.heading.configure(text=title)
         for key, link in self.links.items():
@@ -202,6 +210,8 @@ class Plaza:
             message = board.message
         elif page == NEW_TASK:
             message = form.message
+        elif page == DIRECTORATE:
+            message = directorate.message
         else:
             if page not in self.items and self.pending is None and board:
                 self.pending = self.root.after(1, self.load_demo)
@@ -216,6 +226,9 @@ class Plaza:
             return
         if self.page == NEW_TASK:
             self.form.submit("list")
+            return
+        if self.page == DIRECTORATE:
+            self.directorate.preview()
             return
         if self.pending is not None:
             return
@@ -246,6 +259,41 @@ class Plaza:
         if self.pending is not None:
             self.root.after_cancel(self.pending)
         self.root.destroy()
+
+
+class DirectorateForm:
+    """Read-only, deterministic planning UI; execution stays in Yeni Görev."""
+    def __init__(self, pane, view):
+        self.view = view
+        self.message = "Şablon seçip planı önizleyin. Bu ekran görev kaydetmez veya çalıştırmaz."
+        self.panel = tk.Frame(pane, bg=BG)
+        view.label(self.panel, "Genel Müdürlük · Plan önizleme (salt okunur)", 12, ACC).pack(anchor="w")
+        self.template = ttk.Combobox(self.panel,
+            values=("Yerel belge inceleme", "Public GitHub inceleme"),
+            state="readonly", width=35)
+        self.template.current(0)
+        self.template.pack(anchor="w", pady=6)
+        view.label(self.panel, "Proje adı veya herkese açık GitHub URL", 10, MUTED).pack(anchor="w")
+        self.source = tk.Entry(self.panel, font=("Segoe UI", 11))
+        self.source.pack(fill="x", pady=6)
+        view.button(self.panel, "Planı önizle", self.preview).pack(anchor="w", pady=6)
+        view.label(self.panel,
+            "Kaydetme ve çalıştırma: Yeni Görev ekranı. Ağ ve teslim onayları yalnız terminalde.",
+            10, MUTED).pack(anchor="w", pady=4)
+
+    def preview(self):
+        from mas.tasks.directorate import preview
+        try:
+            plan = preview(self.template.get(), self.source.get())
+            lines = [plan.template, "Kaynak: " + plan.source, "",
+                     "Bu yalnızca bir önizlemedir. Hiçbir görev oluşturulmadı.", ""]
+            for i, step in enumerate(plan.steps, 1):
+                lines.append(f"{i}. {step.department} · {step.action} — {step.permission}")
+            self.message = "\\n".join(lines)
+        except (ValueError, TypeError, OSError):
+            self.message = "Kaynak veya şablon geçersiz. Proje adını ya da public GitHub URL'sini kontrol edin."
+        if self.view.page == DIRECTORATE:
+            self.view.show(DIRECTORATE)
 
 
 class TaskBoard:
