@@ -1,28 +1,46 @@
-# Genel Müdürlük — Sprint 13 geliştirme durumu
+# Genel Müdürlük — Sprint 13
 
-Bu dal şu anda **yalnızca ilk salt-okunur plan önizleme altyapısını** içerir. Genel Müdürlük için **salt-okunur Tkinter plan önizleme ekranı** eklendi. Henüz üst görev kaydı, parent/child TaskGraph ilişkisi ve bu ekrandan çalıştırma entegrasyonu yoktur. Bu özellikler tamamlanmadan Sprint 13 bitmiş sayılmaz.
+## Windows kullanıcı testi
 
-## Plan şablonları
+Görevin çalışacağı TOM PLAZA klasöründe PowerShell açın. Yerel değişiklikleriniz varsa önce koruyun. İnceleme dalını güncellemek için aşağıdaki komutları sırayla çalıştırın. Hata olursa durun.
 
-- **Yerel belge inceleme:** Academy belge kaydı ve dizinleme → Forge statik tarama → Academy rapor/doğrulama → terminal onaylı teslim.
-- **Public GitHub inceleme:** Scout metadata izni → Scout sabit commit izni → Forge tarama → Scout rapor/doğrulama → terminal onaylı teslim.
+```powershell
+git status --short
+git fetch origin
+git switch sprint-13-department-orchestration
+git pull --ff-only
+.\tom-control.cmd
+```
 
-`mas.tasks.directorate.preview(template, source)` yalnızca plan döndürür; kayıt oluşturmaz, ağ isteği yapmaz ve izin vermez. Yerel proje adları `submission.project_key`, public depo URL'leri `github_source.repository` doğrulamasından geçer.
+Git güncellemesi bağlantı gerektirir. Uygulamayı daha sonra doğrudan `tom-control.cmd` ile açabilirsiniz.
 
-## Yetki sınırları
+**Genel Müdürlük** menüsünde üst görev adı, şablon, kaynak ve amaç girin. Ad olarak hassas veri içermeyen, benzersiz, 1–48 karakterlik kısa bir başlık kullanın. Amaç serbest metin talimatlarını yürütmez. Aynı kaynak ve amaç kaydına ikinci üst görev eklenmez.
 
-Forge bu şablonlarda bağımsız ajan değildir. E-ticaret ve içerik departmanları katalogda planlanmış olarak görünür; gerçek yürütme yetkileri yoktur. Genel Müdürlük onay mekanizmasının yerine geçmez. Scout için üç ayrı terminal izni ve Sprint 12.1 teslim kurtarma akışı korunmalıdır.
+### Yerel belge inceleme
 
-## Tamamlanması gerekenler
+1. Proje kökünde `.tom-review\inbox\Deneme13` klasörü oluşturun. İçine küçük bir UTF-8 TXT veya MD belgesi yerleştirin. Bağlantı veya alt klasör kullanmayın.
+2. Üst görev adına **Belge kontrolü 13**, şablona **Yerel belge inceleme**, kaynak alanına **Deneme13**, amaca **Belgelerde belirtilen özellikleri incele** yazın.
+3. **Planı önizle** ile sırayı inceleyin. Academy yerel belgeleri okur, Forge statik tarama yapar, Academy dizin ve rapor oluşturur. Doğrulamayı terminal onaylı yerel teslim izler. Önizleme belge kümesinin özetini hesaplar, görev oluşturmaz.
+4. **Planı kaydet** seçin. Belgeler veya form değiştiyse yeniden önizleyin. Uygulamayı kapatıp açarak **Kayıtlı planlar** listesinden kaydı seçin. Durum **Bekliyor** olmalıdır.
+5. **Çalıştır** seçin. Terminalde isteği kontrol edin. Yalnızca teslimi istiyorsanız ekranda gösterilen yeni kodla `APPROVE <kod>` girin. Açılı parantezleri yazmayın. `REJECT <kod>` ret kararıdır.
+6. **Yenile** ile aşamaları, doğrulanmış teslim dizinini, rapor ve manifest SHA-256 değerlerini inceleyin. Raporu yerel teslim dizininde `rapor.md` olarak açın. Özel rapor metni panoda gösterilmez.
 
-1. Tkinter Genel Müdürlük sayfası ve plan önizleme etkileşimi eklendi; Windows'ta gerçek kullanıcı tıklama testi bekliyor.
-2. Mevcut TaskGraph/ArtifactStore içinde güvenli üst görev kaydı ve alt görev bağlama.
-3. Kullanıcının açık isteğiyle mevcut Academy/Scout terminal iş akışlarını başlatma.
-4. Parent/child provenance ve gerçek durumların birleşik panoda gösterilmesi.
-5. Headless GUI, güvenlik, Windows junction/symlink ve tüm platform CI testleri.
+### Public GitHub inceleme
 
-**Bu belge tamamlanmış ürün kullanım kılavuzu değildir.**
+**Yeni plan** ile **Depo kontrolü 13**, **Public GitHub inceleme**, `https://github.com/octocat/Hello-World` ve **Sprint 13 depo belgelerini incele** girin. Önizleme ve kayıt ağ isteği yapmaz. Çalıştırınca yalnızca terminalde her kararın kapsamını okuyup kendi kararınızı verin.
 
-## Mevcut ekranı açma (geliştirme branch'i)
+1. Scout için public depo bilgisi izni.
+2. Sabit commit içeriği için ayrı okuma izni.
+3. Forge statik taraması, dizin, rapor ve doğrulama sonrası ayrı yerel teslim izni.
 
-Geliştirme dalı yerel bilgisayara alınmışsa `tom-control.cmd` üzerinden **Genel Müdürlük** menüsünü seçin, bir şablon ve kaynak girip **Planı önizle** düğmesine basın. Bu işlem yalnızca aşamaları gösterir. Kaydetme ve yürütme için halen **Yeni Görev** ekranını kullanın. Üst görev kaydı henüz uygulanmamıştır.
+İlk izni reddederek ağ isteği olmadan durmayı sınayabilirsiniz. Sonuç **Reddedildi** olur. Ret geri alınmaz. Olumlu senaryoyu farklı ad ve amaçla deneyin. Sonuçta commit, rapor ve manifest özetlerini kontrol edin. Eski onay kodunu kullanmayın.
+
+## İzleme ve kurtarma
+
+**Kayıtlı planlar** listesi Academy veya Scout filtresiyle 50 kayıtlık sayfalarda açılır. Plan seçip **Yenile** ile ilerlemeyi okuyun. **Gerçek Görevler** panelinde aynı alt isteğin kimliğini ve aşama filtrelerini kullanabilirsiniz. Demo ayrı kalır. Son Scout teslim sorusunda terminal kapanırsa yalnızca uygun kayıtta [Teslim onayına dön](TESLIM_KURTARMA.md) yolunu izleyin. Önceki ağ işlemlerini tekrar başlatmayın. Belirsiz işlemlerde otomatik devam yoktur.
+
+## Yetki ve veri sınırları
+
+Üst plan ve ilk TaskGraph düğümü aynı ArtifactStore yazma işleminde kaydedilir. Mevcut SQLite dosyasındaki department_plans tablosu kullanıcıya, şablona, proje ve sürüme, alt görev kimliğine bağlıdır. Önceki görevler otomatik olarak sahiplenilmez. Durum alt görevlerden ve teslim kanıtlarından yeniden hesaplanır. Bozuk kayıt, eksik dosya veya etkin yazma işlemi varsa güvenli şekilde durup yenileyin. Veritabanını elle değiştirmeyin.
+
+Yalnız mevcut terminal ve ApprovalGate karar verebilir. Forge bağımsız çalışmaz, depo kodu yürütmez. E-ticaret ve içerik planlama aşamasındadır. Model, medya veya yayın işlemi yoktur.
