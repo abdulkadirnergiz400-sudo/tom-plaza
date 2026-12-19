@@ -1,6 +1,6 @@
 # Genel Müdürlük — Sprint 13 geliştirme durumu
 
-Bu dal şu anda **yalnızca ilk salt-okunur plan önizleme altyapısını** içerir. Henüz yeni GUI paneli, üst görev kaydı, parent/child TaskGraph ilişkisi ve çalıştırma entegrasyonu yoktur. Bu özellikler tamamlanmadan Sprint 13 bitmiş sayılmaz.
+Bu dal şu anda **yalnızca ilk salt-okunur plan önizleme altyapısını** içerir. Genel Müdürlük için **salt-okunur Tkinter plan önizleme ekranı** eklendi. Henüz üst görev kaydı, parent/child TaskGraph ilişkisi ve bu ekrandan çalıştırma entegrasyonu yoktur. Bu özellikler tamamlanmadan Sprint 13 bitmiş sayılmaz.
 
 ## Plan şablonları
 
@@ -15,10 +15,14 @@ Forge bu şablonlarda bağımsız ajan değildir. E-ticaret ve içerik departman
 
 ## Tamamlanması gerekenler
 
-1. Tkinter Genel Müdürlük sayfası ve plan önizleme etkileşimi.
+1. Tkinter Genel Müdürlük sayfası ve plan önizleme etkileşimi eklendi; Windows'ta gerçek kullanıcı tıklama testi bekliyor.
 2. Mevcut TaskGraph/ArtifactStore içinde güvenli üst görev kaydı ve alt görev bağlama.
 3. Kullanıcının açık isteğiyle mevcut Academy/Scout terminal iş akışlarını başlatma.
 4. Parent/child provenance ve gerçek durumların birleşik panoda gösterilmesi.
 5. Headless GUI, güvenlik, Windows junction/symlink ve tüm platform CI testleri.
 
 **Bu belge tamamlanmış ürün kullanım kılavuzu değildir.**
+
+## Mevcut ekranı açma (geliştirme branch'i)
+
+Geliştirme dalı yerel bilgisayara alınmışsa `tom-control.cmd` üzerinden **Genel Müdürlük** menüsünü seçin, bir şablon ve kaynak girip **Planı önizle** düğmesine basın. Bu işlem yalnızca aşamaları gösterir. Kaydetme ve yürütme için halen **Yeni Görev** ekranını kullanın. Üst görev kaydı henüz uygulanmamıştır.
