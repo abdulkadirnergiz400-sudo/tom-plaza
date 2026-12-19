@@ -1,5 +1,7 @@
 # TOM Plaza — Local-first multi-agent AI orchestration
 
+[Gerçek Görevler panosu ve bekleyen istekleri sürdürme](docs/GERCEK_GOREVLER.md)
+
 [Academy görevi oluşturma ve terminalde teslim onayı](docs/ACADEMY_GOREV.md)
 
 [Windows Kontrol Merkezi](docs/KONTROL_MERKEZI.md) · Mevcut ilk kullanım kayıtlarını görüntülemek için proje kökünde `.\tom-control.cmd` çalıştırın.

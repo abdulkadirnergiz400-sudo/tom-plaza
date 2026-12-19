@@ -8,6 +8,7 @@ import sqlite3
 import subprocess  # nosec B404 - fixed local Windows entry point
 import sys
 import time
+import threading
 
 from mas.artifacts import ArtifactStore
 from mas.artifacts.store import _check_path
@@ -138,8 +139,17 @@ class Terminal:
     """Owned by a single form with serialized background actions."""
     def __init__(self):
         self.process = None
+        self.lock = threading.Lock()
 
     def start(self, project, goal, ident):
+        if not self.lock.acquire(blocking=False):
+            raise RuntimeError("Terminal busy")
+        try:
+            self._start(project, goal, ident)
+        finally:
+            self.lock.release()
+
+    def _start(self, project, goal, ident):
         if self.process is not None and self.process.poll() is None:
             raise RuntimeError("Terminal busy")
         root = workspace()
@@ -182,6 +192,16 @@ def delivery(db, root, scope, params, task):
                 or parents != (ids[-1:] if kind == "validation_report" else ids)):
             raise ValueError
         if kind == "search_results" and (checksum != params["set"] or stored(db, producer) != (scope, params)):
+            raise ValueError
+        if kind == "search_results" and pack(doc["sources"]) != data:
+            raise ValueError
+        if kind == "security_report" and pack(doc["forge"]) != data:
+            raise ValueError
+        if kind == "indexed_text" and (pack(doc["academy"]) != data
+                                       or doc["academy"]["sources"] != doc["sources"]):
+            raise ValueError
+        if kind == "validation_report" and data != pack({
+                "report": doc["report_sha256"], "valid": True, "publication": False}):
             raise ValueError
         if kind == "summary_draft" and (doc["report_sha256"] != checksum
                                        or center.read(report, checksum) != data):
