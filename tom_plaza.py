@@ -120,6 +120,7 @@ class LegacyPlaza:
     def system(self):
         self.clear('Sistem ve bağlantılar'); r=self.d.nexus.resources(1); self.label(self.center,f"CPU iş parçacığı: {r['cpu_threads']}\nBoş disk: {r['disk_free_bytes']/1024**3:.1f} GB\nEş zamanlı görev sınırı: 1\nRAM / VRAM: ölçülmüyor\nModel, Telegram ve sosyal hesaplar: bağlı değil",13).pack(anchor='w')
 NEW_TASK = "Yeni Görev"
+BOARD = "Gerçek Görevler"
 
 
 class Plaza:
@@ -134,7 +135,7 @@ class Plaza:
         self.load = load
         self.result = queue.Queue(maxsize=1)
         self.pending = None
-        self.page = PAGES[0]
+        self.page = BOARD
         self.items = {}
         self.links = {}
         root.title("TOM PLAZA  •  Kontrol Merkezi")
@@ -150,20 +151,20 @@ class Plaza:
         self.reload.pack(side="right")
         nav = tk.Frame(root, bg=PANEL)
         nav.pack(side="left", fill="y", padx=(22, 0), pady=(0, 22))
-        self.label(nav, "ACADEMY", 10, MUTED).pack(anchor="w", padx=14, pady=10)
-        for page in (NEW_TASK, *PAGES):
+        self.label(nav, "PROJELERİM", 10, MUTED).pack(anchor="w", padx=14, pady=10)
+        for page in (BOARD, NEW_TASK, *PAGES):
             if page == PAGES[0]:
                 self.label(nav, "DEMO   /   Salt okunur", 10, MUTED).pack(anchor="w", padx=14, pady=10)
             link = self.button(nav, page, lambda name=page: self.show(name))
             link.configure(font=("Segoe UI", 11), width=21)
             link.pack(fill="x", padx=8, pady=3)
             self.links[page] = link
-        self.label(nav, "Son 100 kayıt  ·  UTC", 10, MUTED).pack(side="bottom", pady=16)
         pane = tk.Frame(root, bg=BG)
         pane.pack(fill="both", expand=True, padx=22, pady=(0, 22))
         self.heading = self.label(pane, "", 17)
         self.heading.pack(anchor="w", pady=(4, 14))
         self.form = AcademyForm(pane, self)
+        self.board = TaskBoard(pane, self)
         self.viewer = tk.Frame(pane, bg=PANEL)
         self.viewer.pack(fill="both", expand=True)
         scroll = ttk.Scrollbar(self.viewer)
@@ -178,32 +179,54 @@ class Plaza:
     def show(self, page):
         self.page = page
         form = getattr(self, "form", None)
+        board = getattr(self, "board", None)
+        if board:
+            if page == BOARD:
+                board.panel.pack(before=self.viewer, fill="x")
+            else:
+                board.panel.pack_forget()
         if form:
             if page == NEW_TASK:
                 form.panel.pack(before=self.viewer, fill="x")
             else:
                 form.panel.pack_forget()
-        self.heading.configure(text=page)
+        title = "Genel Durum  /  Gerçek Görevler" if page == BOARD else page
+        if board and page not in (BOARD, NEW_TASK):
+            title = "Demo  /  " + page
+        self.heading.configure(text=title)
         for key, link in self.links.items():
             link.configure(bg=ACC if key == page else "#292c36", fg=BG if key == page else FG)
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
-        message = form.message if page == NEW_TASK else self.items.get(page, "Kayıtlar okunuyor…")
+        if page == BOARD:
+            message = board.message
+        elif page == NEW_TASK:
+            message = form.message
+        else:
+            if page not in self.items and self.pending is None and board:
+                self.pending = self.root.after(1, self.load_demo)
+            message = self.items.get(page, "Kayıtlar okunuyor…")
         self.text.insert("1.0", message)
         self.text.configure(state="disabled")
         self.text.yview_moveto(0)
 
     def refresh(self):
+        if self.page == BOARD:
+            self.board.request()
+            return
         if self.page == NEW_TASK:
             self.form.submit("list")
             return
         if self.pending is not None:
             return
+        self.load_demo()
+
+    def load_demo(self):
         self.items = {}
-        self.show(self.page)
         self.reload.configure(state="disabled")
         threading.Thread(target=read_pages, args=(self.load, self.result), daemon=True).start()
         self.pending = self.root.after(60, self.poll)
+        self.show(self.page)
 
     def poll(self):
         try:
@@ -216,11 +239,120 @@ class Plaza:
         self.show(self.page)
 
     def close(self):
+        if getattr(self, "board", None):
+            self.board.close()
         if getattr(self, "form", None):
             self.form.close()
         if self.pending is not None:
             self.root.after_cancel(self.pending)
         self.root.destroy()
+
+
+class TaskBoard:
+    def __init__(self, pane, view):
+        from mas.tasks import board
+        self.api = board
+        self.view = view
+        self.result = queue.Queue(maxsize=1)
+        self.timer = None
+        self.offset = 0
+        self.entries = {}
+        self.message = ""
+        self.panel = tk.Frame(pane, bg=BG)
+        filters = tk.Frame(self.panel, bg=BG)
+        filters.pack(fill="x")
+        self.filters = []
+        for title, options in (("Bölüm", board.DEPARTMENTS), ("Durum", board.STATES)):
+            view.label(filters, title, 10, MUTED).pack(side="left")
+            box = ttk.Combobox(filters, values=options, state="readonly", width=16)
+            box.current(0)
+            box.pack(side="left", padx=(6, 14))
+            box.bind("<<ComboboxSelected>>", lambda _: self.request(offset=0))
+            self.filters.append(box)
+        self.summary = view.label(self.panel, "", 10, MUTED)
+        self.summary.pack(anchor="w", pady=6)
+        grid = tk.Frame(self.panel)
+        grid.pack(fill="x")
+        columns = ("Proje", "İstek", "Son durum", "Güncelleme · UTC")
+        self.table = ttk.Treeview(grid, columns=columns, show="headings", height=6, selectmode="browse")
+        for name, width in zip(columns, (175, 100, 128, 145)):
+            self.table.heading(name, text=name, anchor="w")
+            self.table.column(name, width=width, minwidth=65)
+        scroll = ttk.Scrollbar(grid, command=self.table.yview)
+        scroll.pack(side="right", fill="y")
+        self.table.configure(yscrollcommand=scroll.set)
+        self.table.pack(fill="x", expand=True)
+        self.table.bind("<<TreeviewSelect>>", self.select)
+        actions = tk.Frame(self.panel, bg=BG)
+        actions.pack(fill="x", pady=8)
+        self.previous = view.button(actions, "Önceki", lambda: self.request(offset=self.offset-board.LIMIT))
+        self.next = view.button(actions, "Sonraki", lambda: self.request(offset=self.offset+board.LIMIT))
+        self.resume = view.button(actions, "Terminalde devam et", self.continue_task)
+        self.previous.pack(side="left")
+        self.next.pack(side="left", padx=6)
+        self.resume.pack(side="right")
+
+    def continue_task(self):
+        selected = self.table.selection()
+        if selected and selected[0] in self.entries and self.entries[selected[0]].pending:
+            self.request(selected=self.entries[selected[0]])
+
+    def request(self, offset=None, selected=None):
+        if self.timer is not None:
+            return
+        if offset is not None:
+            self.offset = max(0, offset)
+        filters = (*[box.get() for box in self.filters], self.offset)
+        self.keep = self.table.selection()
+        self.entries.clear()
+        self.table.delete(*self.table.get_children())
+        for widget in (*self.filters, self.previous, self.next, self.resume):
+            widget.configure(state="disabled")
+        self.message = ""
+        self.summary.configure(text="Kontrol ediliyor…")
+        self.view.show(BOARD)
+        args = (self.result, filters, self.view.form.terminal, selected)
+        threading.Thread(target=self.api.work, args=args, daemon=True).start()
+        self.timer = self.panel.after(80, self.poll)
+
+    def poll(self):
+        try:
+            rows, more, message = self.result.get_nowait()
+        except queue.Empty:
+            self.timer = self.panel.after(80, self.poll)
+            return
+        self.timer = None
+        for box in self.filters:
+            box.configure(state="readonly")
+        if self.offset:
+            self.previous.configure(state="normal")
+        if more:
+            self.next.configure(state="normal")
+        self.summary.configure(text=f"Sayfa {1+self.offset//self.api.LIMIT}   ·   {message}")
+        for row in rows:
+            self.entries[row.ident] = row
+            status = "Doğrulandı" if row.receipt and row.state == "Tamamlandı" else row.state
+            self.table.insert("", "end", iid=row.ident,
+                              values=(row.project, row.ident[:10], status, row.updated))
+        if rows:
+            key = self.keep[0] if self.keep and self.keep[0] in self.entries else rows[0].ident
+            self.table.selection_set(key)
+            self.table.see(key)
+            self.select()
+
+    def select(self, event=None):
+        keys = self.table.selection()
+        if not keys or keys[0] not in self.entries:
+            return
+        row = self.entries[keys[0]]
+        self.message = row.detail()
+        self.resume.configure(state="normal" if row.pending else "disabled")
+        if self.view.page == BOARD:
+            self.view.show(BOARD)
+
+    def close(self):
+        if self.timer is not None:
+            self.panel.after_cancel(self.timer)
 
 
 class AcademyForm:

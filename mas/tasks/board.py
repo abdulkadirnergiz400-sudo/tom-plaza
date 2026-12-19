@@ -1,0 +1,167 @@
+"""Scoped, read-only Academy dashboard. No raw goal, document or SQL text leaves here."""
+from dataclasses import dataclass
+from datetime import datetime
+import re
+
+from . import submission as sub
+from .control_center import STATUS, STAGES
+from .review_source import sha, pack
+
+LIMIT = 100
+KINDS = (sub.KIND, "forge.scan", "academy.index", "review.summary", "validate", "deliver")
+DEPARTMENTS = ("Tümü", "Academy", "Forge")
+STATES = ("Tümü", "Bekliyor", "Onay bekliyor", "Tamamlandı", "Hata", "Kesildi",
+          "Reddedildi", "Çalışıyor", "Engelli", "İptal edildi")
+LABELS = dict(STATUS, failed="Hata")
+ERROR = "Kayıtlar doğrulanamadı. Terminal işlemi bittikten sonra yenileyin ve izinleri kontrol edin."
+
+
+@dataclass(frozen=True)
+class Entry:
+    ident: str
+    project: str
+    updated: str
+    state: str
+    stages: tuple
+    receipt: str = ""
+
+    @property
+    def pending(self):
+        return self.state == "Bekliyor" and len(self.stages) == 1
+
+    def detail(self):
+        return "\n".join([self.project + "  ·  " + self.ident[:16], *(
+            f"{label}  ·  {status}" for _, label, status in self.stages), self.receipt]).strip()
+
+
+def inspect(db, root, ident):
+    scope, params = sub.stored(db, ident)
+    rows = db.execute("""SELECT id,kind,status,output_id,updated_at,inputs,params,params_hash,
+                        requires_approval,max_retries,retries FROM tasks
+                        WHERE project=? AND version=? ORDER BY rowid LIMIT 7""", scope).fetchall()
+    if not 1 <= len(rows) <= len(KINDS) or rows[0][0] != ident:
+        raise ValueError
+    stages, stamps, outputs, producers = [], [], [], []
+    receipt = ""
+    for index, row in enumerate(rows):
+        task, kind, status, output, stamp, inputs, raw, checksum, approval, retries, attempt = row
+        if (kind != KINDS[index] or status not in LABELS or approval != int(kind == "deliver")
+                or retries != 2 or not 0 <= attempt <= retries
+                or (index < len(rows) - 1 and status != "succeeded")):
+            raise ValueError
+        if datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").isoformat(" ") != stamp:
+            raise ValueError
+        stamps.append(stamp)
+        # The local catalog, scan, index, summary, validation and delivery form one DAG.
+        start = (0, 0, 0, 0, 3, 3)[index]
+        parents = outputs[start:]
+        deps = sorted(producers[start:])
+        edges = db.execute("""SELECT project,version,depends_on FROM task_edges
+                              WHERE task_id=? ORDER BY depends_on LIMIT 5""", (task,)).fetchall()
+        definition = params if not index else {}
+        if (edges != [(*scope, dep) for dep in deps] or pack(parents).decode() != inputs
+                or pack(definition).decode() != raw or sha(pack(definition)) != checksum
+                or sha(pack([*scope, kind, definition, parents, deps, bool(approval), retries])) != task):
+            raise ValueError
+        decisions = db.execute("""SELECT operator_hash,decision,attempt FROM operator_decisions
+            WHERE project=? AND version=? AND task_id=? LIMIT 2""", (*scope, task)).fetchall()
+        label = LABELS[status]
+        if decisions:
+            (operator, decision, number), = decisions
+            if (kind != "deliver" or operator != sha(sub.principal().encode())
+                    or number != attempt + 1 or decision not in ("approved", "rejected")):
+                raise ValueError
+            if decision == "rejected":
+                if status != "cancelled":
+                    raise ValueError
+                label = "Reddedildi"
+            elif status not in ("running", "succeeded", "failed", "interrupted"):
+                raise ValueError
+        elif kind == "deliver" and status in ("succeeded", "running"):
+            raise ValueError
+        if status == "succeeded":
+            if not re.fullmatch("[0-9a-f]{32}", output or ""):
+                raise ValueError
+            if kind == "deliver":
+                try:
+                    receipt = sub.delivery(db, root, scope, params, task)
+                except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError):
+                    label = "Hata"
+                    receipt = "Teslim doğrulanamadı. Dosya yolları gizlendi."
+            outputs.append(output)
+            producers.append(task)
+        elif output is not None:
+            raise ValueError
+        name = "Academy · Belge kaydı" if not index else STAGES[kind]
+        stages.append(("Forge" if kind == "forge.scan" else "Academy", name, label))
+    state = stages[-1][2]
+    if state == "Tamamlandı" and len(rows) < len(KINDS):
+        state = "Kesildi"
+    return Entry(ident, params["project"], max(stamps), state, tuple(stages), receipt)
+
+
+def page(department="Tümü", state="Tümü", offset=0):
+    if department not in DEPARTMENTS or state not in STATES or type(offset) is not int or offset < 0:
+        raise ValueError
+    root = sub.workspace()
+    path = root / "data/tom_core.db"
+    if not path.exists():
+        return [], False, "Gerçek Academy kaydı yok. Yeni Görev ile başlayın."
+    items = []
+    hidden = False
+    with sub.reader(root) as db:
+        rows = db.execute("""SELECT a.id, MAX(t.updated_at) AS stamp, a.rowid FROM tasks a
+            JOIN tasks t ON a.project=t.project AND a.version=t.version
+            WHERE a.kind='academy.review' AND length(a.id)=64
+            GROUP BY a.rowid ORDER BY stamp DESC,a.rowid DESC LIMIT ? OFFSET ?""",
+                          (LIMIT + 1, offset)).fetchall()
+        for ident, _, _ in rows[:LIMIT]:
+            try:
+                item = inspect(db, root, ident)
+            except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+                hidden = True
+                continue
+            if department == "Tümü":
+                match = state in ("Tümü", item.state)
+            else:
+                match = any(team == department and state in ("Tümü", status)
+                            for team, _, status in item.stages)
+            if match:
+                items.append(item)
+    verified = sum(item.state == "Tamamlandı" for item in items)
+    message = f"{len(items)} istek  ·  {verified} doğrulanmış teslim"
+    if items:
+        message += "  ·  Son güncelleme: " + items[0].project
+    if not rows:
+        message = "Bu sayfada Academy kaydı yok."
+    elif not items:
+        message = "Bu sayfada gösterilebilen eşleşme yok."
+    if hidden:
+        message += "  ·  Yalnız doğrulanmış kapsamlar gösterilir."
+    return items, len(rows) > LIMIT, message
+
+
+def resume(terminal, selected):
+    if not selected.pending:
+        raise ValueError
+    root = sub.workspace()
+    with sub.reader(root) as db:
+        current = inspect(db, root, selected.ident)
+        if current != selected or not current.pending:
+            raise ValueError
+        _, params = sub.stored(db, current.ident)
+    # Terminal.start rechecks the current document set and the exact persisted intent.
+    terminal.start(current.project, params["goal"], current.ident)
+
+
+def work(result, filters, terminal, selected=None):
+    try:
+        if selected is not None:
+            resume(terminal, selected)
+            message = "Terminal açıldı. Onay terminalden verilir. İşlem bitince yenileyin."
+            result.put(([], False, message))
+        else:
+            result.put(page(*filters))
+    except Exception:
+        result.put(([], False, ERROR if selected is None else
+                    "Devam edilemedi. Kayıt, dosyalar veya durum değişmiş olabilir. Yenileyin."))

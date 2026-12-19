@@ -1,5 +1,7 @@
 # TOM PLAZA • Windows Kontrol Merkezi
 
+Açılış ekranı [Gerçek Görevler](GERCEK_GOREVLER.md) panosudur. Gerçek proje kayıtları ve terminalde devam işlemi bu panodadır.
+
 Sprint 10 ile eklenen [Yeni Görev ekranı](ACADEMY_GOREV.md) ayrı yerel Academy projelerini destekler. Aşağıdaki altı ekran ve sınırlar Sprint 08 demosuna aittir.
 
 Sprint 08 örneğini çalıştırdığınız proje klasöründe PowerShell açın. Bu klasörde güncel kaynaklar ve hazır bir `.venv` bulunmalı. İlk kurulum için [Windows rehberine](WINDOWS_TR.md) bakın. Python kurulumu Tkinter içermelidir.
