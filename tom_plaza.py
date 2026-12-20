@@ -119,6 +119,7 @@ class LegacyPlaza:
         self.clear('Personel sicili'); self.table(('Kimlik','Departman','Yetenek','Durum'),self.d.nexus.staff(1)); self.label(self.center,'Kayıtlı personel gösterilir. Harici ajan kurulumu henüz bağlı değil.',10,MUTED).pack(anchor='w')
     def system(self):
         self.clear('Sistem ve bağlantılar'); r=self.d.nexus.resources(1); self.label(self.center,f"CPU iş parçacığı: {r['cpu_threads']}\nBoş disk: {r['disk_free_bytes']/1024**3:.1f} GB\nEş zamanlı görev sınırı: 1\nRAM / VRAM: ölçülmüyor\nModel, Telegram ve sosyal hesaplar: bağlı değil",13).pack(anchor='w')
+DIRECTORATE = "Genel Müdürlük"
 NEW_TASK = "Yeni Görev"
 BOARD = "Gerçek Görevler"
 
@@ -152,7 +153,7 @@ class Plaza:
         nav = tk.Frame(root, bg=PANEL)
         nav.pack(side="left", fill="y", padx=(22, 0), pady=(0, 22))
         self.label(nav, "PROJELERİM", 10, MUTED).pack(anchor="w", padx=14, pady=10)
-        for page in (BOARD, NEW_TASK, *PAGES):
+        for page in (BOARD, NEW_TASK, DIRECTORATE, *PAGES):
             if page == PAGES[0]:
                 self.label(nav, "DEMO   /   Salt okunur", 10, MUTED).pack(anchor="w", padx=14, pady=10)
             link = self.button(nav, page, lambda name=page: self.show(name))
@@ -164,6 +165,7 @@ class Plaza:
         self.heading = self.label(pane, "", 17)
         self.heading.pack(anchor="w", pady=(4, 14))
         self.form = AcademyForm(pane, self)
+        self.directorate = DirectorateForm(pane, self)
         self.board = TaskBoard(pane, self)
         self.viewer = tk.Frame(pane, bg=PANEL)
         self.viewer.pack(fill="both", expand=True)
@@ -190,8 +192,14 @@ class Plaza:
                 form.panel.pack(before=self.viewer, fill="x")
             else:
                 form.panel.pack_forget()
+        directorate = getattr(self, "directorate", None)
+        if directorate:
+            if page == DIRECTORATE:
+                directorate.panel.pack(before=self.viewer, fill="x")
+            else:
+                directorate.panel.pack_forget()
         title = "Genel Durum  /  Gerçek Görevler" if page == BOARD else page
-        if board and page not in (BOARD, NEW_TASK):
+        if board and page not in (BOARD, NEW_TASK, DIRECTORATE):
             title = "Demo  /  " + page
         self.heading.configure(text=title)
         for key, link in self.links.items():
@@ -202,6 +210,8 @@ class Plaza:
             message = board.message
         elif page == NEW_TASK:
             message = form.message
+        elif page == DIRECTORATE:
+            message = directorate.message
         else:
             if page not in self.items and self.pending is None and board:
                 self.pending = self.root.after(1, self.load_demo)
@@ -216,6 +226,9 @@ class Plaza:
             return
         if self.page == NEW_TASK:
             self.form.submit("list")
+            return
+        if self.page == DIRECTORATE:
+            self.directorate.refresh()
             return
         if self.pending is not None:
             return
@@ -241,11 +254,177 @@ class Plaza:
     def close(self):
         if getattr(self, "board", None):
             self.board.close()
+        if getattr(self, "directorate", None):
+            self.directorate.close()
         if getattr(self, "form", None):
             self.form.close()
         if self.pending is not None:
             self.root.after_cancel(self.pending)
         self.root.destroy()
+
+
+def directorate_worker(result, action, fields, plan, filters, terminal):
+    from mas.tasks import directorate as api
+    try:
+        if action == "preview":
+            draft, text = api.propose(fields)
+            result.put((text + "\nÖnizleme · Henüz kaydedilmedi.", draft, None, False))
+            return
+        if action == "record":
+            plan = api.save(fields, plan)
+        elif action == "launch":
+            api.launch(plan, terminal)
+            result.put(("Terminal açıldı. Kararı terminalde verin, ardından Yenile seçin.", plan, None, False))
+            return
+        elif action == "list":
+            plans, more = api.catalog(*filters)
+            result.put(("Üst görev seçin." if plans else "Kayıt bulunamadı.", None, (plans, more), False))
+            return
+        elif action != "status":
+            raise ValueError
+        entry = api.status(plan)
+        message = f"{plan.label()} · {entry.state}\n{entry.detail()}"
+        if entry.delivery_ready:
+            message += "\nGerçek Görevler → Scout → Teslim onayına dön"
+        result.put((message, plan, None, entry.pending))
+    except Exception:
+        result.put(("İşlem durdu. Adı, kaynağı, belge değişikliklerini ve mevcut kayıtları kontrol edin. "
+                    "Aynı ad veya istek farklı plana bağlanamaz. Listeyi yenileyin.", None, None, False))
+
+
+def directorate_background(args):
+    threading.Thread(target=directorate_worker, args=args, daemon=True).start()
+
+
+class DirectorateForm:
+    def __init__(self, pane, view):
+        from mas.tasks.directorate import LOCAL, PUBLIC
+        self.view = view
+        self.panel = tk.Frame(pane, bg=BG)
+        self.result = queue.Queue()
+        self.timer = self.plan = None
+        self.plans = []
+        self.more = False
+        self.offset = 0
+        self.message = ("Academy için .tom-review/inbox/<proje> klasör adını, Scout için public GitHub URL girin.\n"
+                        "Forge yalnız statik tarama yapar. E-ticaret ve içerik planlandı. Onaylar terminalden verilir.")
+        self.editor = tk.Frame(self.panel, bg=BG)
+        self.editor.pack(fill="x")
+        self.editor.columnconfigure(1, weight=1)
+        self.template = ttk.Combobox(self.editor, values=(LOCAL, PUBLIC), state="readonly")
+        self.template.current(0)
+        self.inputs = (tk.Entry(self.editor), self.template, tk.Entry(self.editor), tk.Entry(self.editor))
+        for i, (title, field) in enumerate(zip(("Üst görev adı", "Şablon", "Proje / URL", "Amaç"), self.inputs)):
+            view.label(self.editor, title, 10, MUTED).grid(row=i, column=0, sticky="w", padx=6)
+            field.grid(row=i, column=1, sticky="ew", pady=3)
+        actions = tk.Frame(self.editor, bg=BG)
+        actions.grid(row=4, columnspan=2, sticky="w")
+        view.button(actions, "Planı önizle", self.preview).pack(side="left")
+        self.record = view.button(actions, "Planı kaydet", lambda: self.request("record"))
+        self.record.pack(side="left", padx=5)
+        self.record.configure(state="disabled")
+        bar = tk.Frame(self.panel, bg=BG)
+        bar.pack(fill="x", pady=6)
+        self.bar = bar
+        self.filter = ttk.Combobox(bar, values=("Tümü", "Academy", "Scout"), state="readonly", width=10)
+        self.filter.current(0)
+        self.filter.pack(side="left")
+        self.filter.bind("<<ComboboxSelected>>", lambda e: self.listing())
+        view.button(bar, "Kayıtlı planlar", self.listing).pack(side="left")
+        self.back = view.button(bar, "‹", lambda: self.listing(self.offset-50))
+        self.forward = view.button(bar, "›", lambda: self.listing(self.offset+50))
+        self.choice = ttk.Combobox(bar, state="readonly", width=31)
+        self.choice.bind("<<ComboboxSelected>>", self.choose)
+        for widget in (self.back, self.choice, self.forward):
+            widget.pack(side="left", padx=2)
+            widget.configure(state="disabled")
+        self.run = view.button(bar, "Çalıştır", lambda: self.request("launch"))
+        self.run.pack(side="left")
+        self.run.configure(state="disabled")
+        view.button(bar, "Yeni plan", self.reset).pack(side="right")
+
+    def reset(self):
+        if self.timer is not None:
+            return
+        self.plan = None
+        self.choice.set("")
+        self.run.configure(state="disabled")
+        self.record.configure(state="disabled")
+        self.editor.pack(before=self.bar, fill="x")
+        self.message = "Yeni plan için alanları doldurup önizleyin."
+        self.view.show(DIRECTORATE)
+
+    def preview(self):
+        self.request("preview")
+
+    def listing(self, offset=0):
+        if self.timer is None:
+            self.offset = max(0, offset)
+            self.request("list")
+
+    def choose(self, event=None):
+        index = self.choice.current()
+        if self.timer is None and 0 <= index < len(self.plans):
+            self.plan = self.plans[index]
+            self.request("status")
+
+    def refresh(self):
+        if self.editor.winfo_manager():
+            self.preview()
+        elif self.plan:
+            self.request("status")
+        else:
+            self.listing()
+
+    def request(self, action):
+        if self.timer is not None:
+            return
+        self.action = action
+        for widget in (self.record, self.run, self.back, self.forward, self.choice, self.filter):
+            widget.configure(state="disabled")
+        fields = tuple(field.get() for field in self.inputs)
+        for field in self.inputs:
+            field.configure(state="disabled")
+        filters = ((None, *self.template.cget("values"))[self.filter.current()], self.offset)
+        self.message = "Kontrol ediliyor…"
+        self.view.show(DIRECTORATE)
+        directorate_background((self.result, action, fields, self.plan, filters, self.view.form.terminal))
+        self.timer = self.panel.after(70, self.poll)
+
+    def poll(self):
+        try:
+            self.message, self.plan, page, ready = self.result.get_nowait()
+        except queue.Empty:
+            self.timer = self.panel.after(70, self.poll)
+            return
+        self.timer = None
+        for field in self.inputs:
+            field.configure(state="readonly" if field is self.template else "normal")
+        self.filter.configure(state="readonly")
+        if page is not None:
+            self.plans, self.more = page
+            self.choice.configure(values=[p.label() for p in self.plans])
+            self.choice.set("")
+        self.back.configure(state="normal" if self.offset else "disabled")
+        self.forward.configure(state="normal" if self.more else "disabled")
+        if self.plans:
+            self.choice.configure(state="readonly")
+        if self.action == "preview" and self.plan:
+            self.record.configure(state="normal")
+        elif self.plan or page is not None:
+            self.editor.pack_forget()
+            if self.action == "record":
+                self.choice.set(self.plan.label())
+                for field in (self.inputs[0], self.inputs[2], self.inputs[3]):
+                    field.delete(0, "end")
+        if ready:
+            self.run.configure(state="normal")
+        if self.view.page == DIRECTORATE:
+            self.view.show(DIRECTORATE)
+
+    def close(self):
+        if self.timer is not None:
+            self.panel.after_cancel(self.timer)
 
 
 class TaskBoard:

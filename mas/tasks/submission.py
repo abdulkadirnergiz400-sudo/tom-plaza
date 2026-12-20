@@ -239,7 +239,8 @@ def delivery(db, root, scope, params, task):
         ids.append(item)
     if inputs != ids[-2:]:
         raise ValueError
-    return f"Doğrulandı · Önizleme yok\n{folder.relative_to(root).as_posix()}/\nrapor.md · manifest.json"
+    return (f"Doğrulandı · Önizleme yok\n{folder.relative_to(root).as_posix()}/\nrapor.md · manifest.json"
+            f"\nRapor SHA-256: {doc['report_sha256']}\nManifest SHA-256: {digest}")
 
 
 def history(project, selected=None):
