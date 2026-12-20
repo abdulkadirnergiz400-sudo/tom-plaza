@@ -251,6 +251,11 @@ class Line:
     entry: board.Entry
     retry: bool
 
+    @property
+    def academy_delivery_ready(self):
+        return (self.plan.template == LOCAL and self.plan.child == self.entry.ident
+                and not self.entry.scout and self.entry.delivery_ready)
+
     def columns(self):
         team = "Academy" if self.plan.template == LOCAL else "Scout"
         return (self.plan.name, team, self.priority, self.entry.state, self.entry.stages[-1][1])
@@ -270,8 +275,7 @@ class Line:
 
 
 def resume_academy(line, terminal):
-    if (line.plan.template != LOCAL or line.plan.child != line.entry.ident or not line.entry.delivery_ready
-            or line.entry.scout or status(line.plan) != line.entry):
+    if not line.academy_delivery_ready or status(line.plan) != line.entry:
         raise PermissionError
     terminal.delivery(line.plan.ident, academy=True)
 

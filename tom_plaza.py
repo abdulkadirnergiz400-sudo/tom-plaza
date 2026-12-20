@@ -427,7 +427,7 @@ class DirectorateForm:
         if item.entry.pending:
             for key in ("cancel", "launch"):
                 self.buttons[key].configure(state="normal")
-        if item.entry.delivery_ready and not item.entry.scout:
+        if item.academy_delivery_ready:
             self.buttons["recover"].configure(state="normal")
         if item.retry:
             self.buttons["retry"].configure(state="normal")
