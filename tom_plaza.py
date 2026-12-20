@@ -324,7 +324,7 @@ def directorate_background(args):
 
 class DirectorateForm:
     def __init__(self, pane, view):
-        from mas.tasks.directorate import LOCAL, PUBLIC, TEAMS, GROUPS, PRIORITIES, LIMIT
+        from mas.tasks.directorate import LOCAL, PUBLIC, CROSS, TEAMS, GROUPS, PRIORITIES, LIMIT
         self.view = view
         self.panel = tk.Frame(pane, bg=BG)
         self.result = queue.Queue()
@@ -332,12 +332,12 @@ class DirectorateForm:
         self.plans = []
         self.more = False
         self.offset = 0
-        self.message = ("Academy için .tom-review/inbox/<proje> klasör adını, Scout için public GitHub URL girin.\n"
+        self.message = ("Genel Müdürlük 3.0 · Yerel plan için proje adı, Scout ve çoklu plan için public GitHub URL girin.\n"
                         "Forge yalnız statik tarama yapar. E-ticaret ve içerik planlandı. Onaylar terminalden verilir.")
         self.editor = tk.Frame(self.panel, bg=BG)
         self.editor.pack(fill="x")
         self.editor.columnconfigure(1, weight=1)
-        self.template = ttk.Combobox(self.editor, values=(LOCAL, PUBLIC), state="readonly")
+        self.template = ttk.Combobox(self.editor, values=(LOCAL, PUBLIC, CROSS), state="readonly")
         self.template.current(0)
         self.inputs = (tk.Entry(self.editor), self.template, tk.Entry(self.editor), tk.Entry(self.editor))
         for i, (title, field) in enumerate(zip(("Üst görev adı", "Şablon", "Proje / URL", "Amaç"), self.inputs)):

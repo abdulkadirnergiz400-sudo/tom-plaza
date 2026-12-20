@@ -6,6 +6,7 @@ from mas.artifacts import ArtifactStore
 from . import board, github_source, scout_ui, submission
 from .graph import TaskGraph
 from .models import Task
+from .public_academy import TEMPLATE as CROSS, coordinated
 from .review_source import pack, sha
 
 
@@ -18,7 +19,7 @@ class Capability:
 
 
 CAPABILITIES = (
-    Capability("academy", "Academy", True, "Yerel TXT/MD belgeleri okur"),
+    Capability("academy", "Academy", True, "Yerel veya Forge sonrası public belgeleri inceler"),
     Capability("scout", "Scout", True, "Yalnız onaydan sonra public GitHub GET"),
     Capability("forge", "Forge", True, "Statik tarama; bağımsız yürütücü değil"),
     Capability("commerce", "E-ticaret", False, "Planlandı; yürütme yok"),
@@ -51,13 +52,15 @@ def preview(template: str, source: str) -> Preview:
             Step("Academy", "Dizinleme, rapor ve doğrulama", "Yerel çıktı"),
             Step("Teslim", "Raporu kaydet", "Terminalde ayrı kullanıcı onayı"),
         )
-    elif template == "Public GitHub inceleme":
+    elif template in (PUBLIC, CROSS):
         github_source.repository(source)
         steps = (
             Step("Scout", "Depo metadata", "Terminalde ağ onayı 1"),
             Step("Scout", "Sabit commit dosyaları", "Terminalde ağ onayı 2"),
-            Step("Forge", "Statik tarama", "Kaynak kodu çalıştırılmaz"),
-            Step("Scout", "Dizinleme, rapor ve doğrulama", "Yerel çıktı"),
+            Step("Forge", "Statik tarama", "Riskli kalıpta aktarım durur" if template == CROSS
+                 else "Kaynak kodu çalıştırılmaz"),
+            (Step("Academy", "Public belge dizini, rapor ve doğrulama", "Yerel inbox okunmaz")
+             if template == CROSS else Step("Scout", "Dizinleme, rapor ve doğrulama", "Yerel çıktı")),
             Step("Teslim", "Raporu kaydet", "Terminalde ayrı kullanıcı onayı 3"),
         )
     else:
@@ -77,12 +80,13 @@ class Plan:
     ident: str
 
     def label(self):
-        return f"{self.name} · {'Academy' if self.template == LOCAL else 'Scout'} · {self.ident[:12]}"
+        team = CROSS if self.template == CROSS else "Academy" if self.template == LOCAL else "Scout"
+        return f"{self.name} · {team} · {self.ident[:12]}"
 
 
 def _bind(name, template, scope, child):
     owner = submission.project_key(name)
-    if template not in (LOCAL, PUBLIC) or not submission.HEX.fullmatch(child):
+    if template not in (LOCAL, PUBLIC, CROSS) or coordinated(scope) != (template == CROSS) or not submission.HEX.fullmatch(child):
         raise ValueError
     return Plan(name, template, child, sha(pack(["directorate-v1", owner, template, scope, child])))
 
@@ -96,7 +100,7 @@ def _prepare(name, template, source, goal):
         scope, params = submission.intent(source, goal, digest)
         task = Task(submission.KIND, params=params)
     else:
-        scope, params = scout_ui.plan(source, goal)
+        scope, params = scout_ui.plan(source, goal, cross=template == CROSS)
         task = Task(scout_ui.RESOLVE, params=params, requires_approval=True, max_retries=0)
     child = sha(pack([*scope, task.kind, params, [], [], task.requires_approval, task.max_retries]))
     return _bind(name, template, scope, child), scope, task
@@ -187,7 +191,7 @@ def launch(plan, terminal):
     board.resume(terminal, entry)
 
 PRIORITIES = ("Düşük", "Normal", "Yüksek")
-TEAMS = ("Tümü", "Academy", "Scout", "Forge")
+TEAMS = ("Tümü", "Academy", "Scout", "Forge", "Çoklu")
 GROUPS = ("Tümü", "Bekliyor", "Onay bekliyor", "Çalışıyor", "Tamamlandı", "Hata",
           "Kesildi", "Reddedildi", "İptal edildi", "Engelli")
 LIMIT = 10
@@ -257,11 +261,16 @@ class Line:
                 and not self.entry.scout and self.entry.delivery_ready)
 
     def columns(self):
-        team = "Academy" if self.plan.template == LOCAL else "Scout"
+        team = {LOCAL: "Academy", PUBLIC: "Scout", CROSS: "Çoklu"}[self.plan.template]
         return (self.plan.name, team, self.priority, self.entry.state, self.entry.stages[-1][1])
 
     def detail(self):
         message = self.plan.label() + "\n" + self.entry.detail()
+        if self.plan.template == CROSS and self.entry.state in ("Bekliyor", "Onay bekliyor", "Çalışıyor"):
+            remaining = ("Scout metadata", "Scout dosyaları", "Forge taraması", "Academy dizini",
+                         "Rapor", "Doğrulama", "Teslim")[len(self.entry.stages):]
+            if remaining:
+                message += "\nHenüz başlamadı · " + " → ".join(remaining)
         if self.entry.delivery_ready:
             message += ("\nGerçek Görevler → Scout → Teslim onayına dön" if self.entry.scout else
                         "\nYalnız yerel teslim bekliyor. Teslim onayına dön ile yeni karar verin.")
@@ -293,11 +302,11 @@ def dashboard(team="Tümü", state="Tümü", offset=0):
             return [], False, 0
         # Old databases remain read-only until the first priority edit.
         sql = """SELECT id,priority FROM department_plans WHERE owner=?
-                 AND (? IS NULL OR template=?) ORDER BY priority DESC,rowid DESC LIMIT ? OFFSET ?"""
+                 AND (? IS NULL OR template IN (?,?)) ORDER BY priority DESC,rowid DESC LIMIT ? OFFSET ?"""
         if "priority" not in columns:
             sql = sql.replace("id,priority", "id,1").replace("priority DESC,", "")
-        template = {"Academy": LOCAL, "Scout": PUBLIC}.get(team)
-        rows = db.execute(sql, (sha(submission.principal().encode()), template, template,
+        template = {"Academy": LOCAL, "Scout": PUBLIC, "Çoklu": CROSS}.get(team)
+        rows = db.execute(sql, (sha(submission.principal().encode()), template, template, CROSS,
                                 LIMIT+1, offset)).fetchall()
         for ident, rank in rows[:LIMIT]:
             try:

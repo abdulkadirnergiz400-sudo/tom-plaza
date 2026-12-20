@@ -4,6 +4,7 @@ import json
 import sys
 
 from mas.artifacts import ArtifactStore
+from . import public_academy as crossflow
 from . import github_source as gh, submission as sub, control_center as center
 from .graph import TaskGraph
 from .models import Task
@@ -21,22 +22,25 @@ OUTPUTS = ("search_results", "repo_snapshot", "security_report", "indexed_text",
 PARENTS = ((), (0,), (1,), (1, 2), (0, 2, 3), (4,), (4, 5))
 
 
-def definition(url, goal_hash):
+def definition(url, goal_hash, *, cross=False):
     gh.repository(url)
     if not sub.HEX.fullmatch(goal_hash):
         raise ValueError
-    scope = (PREFIX + sha(pack([sub.principal(), url])), VERSION + goal_hash)
+    namespace = [sub.principal(), url]
+    if cross:
+        namespace.append(crossflow.VERSION)
+    scope = (PREFIX + sha(pack(namespace)), (crossflow.VERSION if cross else VERSION) + goal_hash)
     # Commit is unknown until approved resolution. Bind the fetch policy as well.
     policy = gh.intent(FETCH, url, "0" * 40, "pinned")
     request = sha(pack([scope, policy, "deliver"]))[:32]
     return scope, gh.intent(RESOLVE, url, "DEFAULT_REF_ONLY", request)
 
 
-def plan(url, goal):
+def plan(url, goal, *, cross=False):
     if (len(goal) > 1500 or len(goal.encode()) > 4096
             or any(not c.isprintable() and c != "\n" for c in goal)):
         raise ValueError
-    return definition(url, sha(goal.encode()))
+    return definition(url, sha(goal.encode()), cross=cross)
 
 
 def save(url, goal=""):
@@ -52,7 +56,16 @@ def stored(db, ident):
         WHERE id=? AND kind='scout.resolve' AND requires_approval=1 AND max_retries=0
         AND retries=0 AND inputs='[]' AND length(params)<4096 LIMIT 2""", (ident,))
     project, version, raw, checksum = row
-    scope, params = definition(json.loads(raw)["url"], version.removeprefix(VERSION))
+    cross = version.startswith(crossflow.VERSION)
+    goal_hash = version.removeprefix(crossflow.VERSION if cross else VERSION)
+    scope, params = definition(json.loads(raw)["url"], goal_hash, cross=cross)
+    if cross:
+        from .directorate import _bind
+        parent, = db.execute("""SELECT id,name,template FROM department_plans
+            WHERE project=? AND version=? AND child=? AND owner=? AND length(name)<=48 LIMIT 2""",
+                             (*scope, ident, sha(sub.principal().encode())))
+        if _bind(parent[1], parent[2], scope, ident).ident != parent[0]:
+            raise ValueError
     if (scope != (project, version) or pack(params) != raw.encode() or sha(pack(params)) != checksum
             or sha(pack([*scope, RESOLVE, params, [], [], True, 0])) != ident):
         raise ValueError
@@ -75,12 +88,33 @@ def pending(root, ident):
     return scope, params
 
 
+def check_running(root, scope, ident, current, parents):
+    """Re-read the registered chain inside a claimed handler, including terminal decisions."""
+    from .board import LABELS as states
+    with sub.reader(root) as db:
+        actual, params = stored(db, ident)
+        if actual != scope:
+            raise PermissionError
+        row = _stages(db, root, ident, scope, params, states)
+        if row.state != states["running"] or len(row.stages) != len(parents) + 1:
+            raise PermissionError
+        tasks = db.execute("""SELECT id,output_id FROM tasks WHERE project=? AND version=?
+                              ORDER BY rowid LIMIT 8""", scope).fetchall()
+        if tasks != [(a.producer_task_id, a.id) for a in parents] + [(current, None)]:
+            raise PermissionError
+        for item in parents:
+            if db.execute("SELECT digest FROM artifacts WHERE id=?", (item.id,)).fetchone() != (item.content_hash,):
+                raise ValueError
+
+
 def run(ident):
     from .pipeline import github_review
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise PermissionError
     root = sub.workspace()
-    _, params = pending(root, ident)
+    scope, params = pending(root, ident)
+    if crossflow.coordinated(scope):
+        print("Scout → Forge → Academy · Public belgeler, yerel inbox erişimi yok.")
     return github_review(params["url"], root, registered=ident)
 
 
@@ -129,6 +163,12 @@ def _bundle(root, scope, ids, chain, data, params):
                      "artifacts": chain, "kind": "delivery_manifest", "producer": ids[-1],
                      "inputs": [row["id"] for row in chain[-2:]], "status": "delivered", "publication": False,
                      "report_path": target.relative_to(root).as_posix(), "report_sha256": sha(report)})
+    if crossflow.coordinated(scope):
+        proof = json.loads(docs)["academy"]
+        if (proof["snapshot"] != source["sha256"] or proof["forge"] != sha(scan)
+                or "## Academy · Herkese açık belge beyanları" not in header):
+            raise ValueError
+        expected = pack(dict(json.loads(expected), academy=proof))
     if len(expected) > 65536:
         raise ValueError
     return folder, source, expected
@@ -153,7 +193,9 @@ def entry(db, root, ident):
         return _stages(db, root, ident, scope, plan_params, states)
     except (OSError, ValueError, KeyError, TypeError, IndexError, RecursionError, OverflowError):
         return Entry(ident, "Scout · " + scope[0][len(PREFIX):][:10], "—", "Hata",
-                     (("Scout", "Kayıt doğrulanamadı", "Hata"),), scout=True)
+                     (("Scout", "Kayıt doğrulanamadı", "Hata"),),
+                     "Görev bağı, onay veya çıktı bütünlüğü doğrulanamadı. Aktarım engellendi."
+                     if crossflow.coordinated(scope) else "", scout=True)
 
 
 def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
@@ -163,6 +205,8 @@ def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
         ORDER BY rowid LIMIT 8""", scope).fetchall()
     if not 1 <= len(rows) <= 7 or rows[0][0] != ident:
         raise ValueError
+    cross = crossflow.coordinated(scope)
+    kinds = (*KINDS[:3], crossflow.KIND, *KINDS[4:]) if cross else KINDS
     waiting = len(rows) == 7 and rows[-1][2] == "awaiting_approval"
     if recovery and not waiting:
         raise PermissionError
@@ -177,7 +221,7 @@ def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
         edges = db.execute("""SELECT project,version,depends_on FROM task_edges
             WHERE task_id=? ORDER BY depends_on LIMIT 5""", (task,)).fetchall()
         params = plan_params if i == 0 else fetch_params if i == 1 else {}
-        if (kind != KINDS[i] or status not in states or approval != gated or attempt != 0
+        if (kind != kinds[i] or status not in states or approval != gated or attempt != 0
                 or retries != (0 if i < 2 else 2) or (i < len(rows)-1 and status != "succeeded")
                 or pack(params).decode() != raw or checksum != sha(pack(params))
                 or pack(parents).decode() != inputs or edges != [(*scope, d) for d in deps]
@@ -193,7 +237,11 @@ def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
         label = ("Reddedildi" if status == "cancelled" and gated and not cancelled_before_start
                  else states[status])
         if status == "succeeded":
-            item, digest, links, content = center.artifact(db, root, task, OUTPUTS[i], scope)
+            if cross and i == 4 and (len(rows) == 5 or (len(rows) == 6 and rows[5][2] != "succeeded")):
+                item, digest, links = center.pending_summary(db, root, task, scope)
+                content = None  # Draft bytes are never displayed or delivered.
+            else:
+                item, digest, links, content = center.artifact(db, root, task, OUTPUTS[i], scope)
             actual = db.execute("""SELECT position,parent FROM artifact_inputs WHERE child=?
                                 ORDER BY position LIMIT 5""", (item,)).fetchall()
             if output != item or links != parents or actual != list(enumerate(parents)):
@@ -207,11 +255,27 @@ def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
                 if pin["url"] != plan_params["url"] or set(pin) != {"url", "commit", "fetched_utc"}:
                     raise ValueError
                 fetch_params = gh.intent(FETCH, pin["url"], pin["commit"], "pinned")
+            if cross and i == 2 and crossflow.blocked(data[1], content):
+                if len(rows) != 3:
+                    raise ValueError
+                stages.append(("Forge", LABELS[i], label))
+                stages.append(("Academy", "Belge aktarımı", "Engelli"))
+                return Entry(ident, crossflow.TEMPLATE, max(stamps), "Engelli", tuple(stages),
+                             "Forge riskli kalıp buldu. Academy aktarımı ve teslim durduruldu.", scout=True)
+            if cross and i == 3:
+                proof = json.loads(content)["academy"]
+                if proof["snapshot"] != sha(data[1]) or proof["forge"] != sha(data[2]):
+                    raise ValueError
+            if cross and i == 5 and content != pack({
+                    "report": sha(data[4]), "valid": True, "publication": False}):
+                raise ValueError
             if i == 6:
                 receipt = _verify(root, scope, ids, chain, data, fetch_params)
         elif output is not None:
             raise ValueError
-        stages.append(("Forge" if i == 2 else "Scout", LABELS[i], label))
+        team = "Forge" if i == 2 else "Academy" if cross and i in (3, 4, 5) else "Scout"
+        title = "Academy · Public belge dizini" if cross and i == 3 else LABELS[i]
+        stages.append((team, title, label))
     eligible = False
     if waiting:
         from .delivery_recovery import prepare, idle
@@ -229,7 +293,9 @@ def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
     if state == "Bekliyor" and len(rows) == 1:
         if db.execute("SELECT 1 FROM execution_events WHERE task_id=? LIMIT 1", (ident,)).fetchone():
             raise ValueError
-    return Entry(ident, "Scout · " + scope[0][len(PREFIX):][:10], max(stamps), state,
+    if cross and state in ("Kesildi", "Hata", "Reddedildi", "İptal edildi"):
+        receipt = f"{stages[-1][1]} · {state}. Sonraki aşamalar için doğrulanmış çıktı yok."
+    return Entry(ident, crossflow.TEMPLATE if cross else "Scout · " + scope[0][len(PREFIX):][:10], max(stamps), state,
                  tuple(stages), receipt, scout=True, delivery_ready=eligible)
 
 

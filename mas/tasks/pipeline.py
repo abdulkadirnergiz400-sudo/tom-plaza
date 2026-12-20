@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from mas.artifacts import ArtifactStore, ArtifactStatus as A, IntegrityError
 from mas.artifacts.store import _check_path
+from . import public_academy
 from .approval import ApprovalGate, display_notice, principal
 from .executor import Handler, Result, TaskExecutor
 from .graph import TaskGraph
@@ -55,7 +56,16 @@ def review(source, workspace, *, gate=None, ollama_model=None):
 
 def _network(graph, spec, kind, function, gate, parents=()):
     task = graph.add_task(spec, parents)
-    handler = Handler(function, kind, pure=False)
+
+    def gated(data, params):
+        if public_academy.coordinated(graph.scope):
+            from .scout_ui import check_running
+            inputs = [graph.store.get(key) for key in spec.inputs]
+            check_running(graph.store.db.parent.parent, graph.scope,
+                          parents[0] if parents else task.id, task.id, inputs)
+        return function(data, params)
+
+    handler = Handler(gated, kind, pure=False)
     TaskExecutor(graph, {spec.kind: handler}, gate).run(only=task.id)
     state = graph.get(task.id)
     if state.status != S.SUCCEEDED:
@@ -143,22 +153,42 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
         digest = sha(pack([graph.scope, digest, academy.digest]))
     target = workspace / "deliveries" / digest
     records = []
+    cross = public_academy.coordinated(graph.scope)
+    captured = []
+    if cross:
+        if not remote or academy is not None or ollama_model is not None:
+            raise PermissionError
+        captured.extend(remote)
+
+    def guard(task_id):
+        if cross:
+            from .scout_ui import check_running
+            check_running(workspace, graph.scope, remote[0].producer_task_id, task_id, captured)
 
     def stage(name, kind, parents, function, expected, *, draft=False, params=None):
         spec = Task(name, tuple(a.id for a in parents), params or {})
         task = graph.add_task(spec, [a.producer_task_id for a in parents])
-        handler = Handler(function, kind, pure=True)
+
+        def checked(data, actual):
+            guard(task.id)
+            return function(data, actual)
+
+        handler = Handler(checked, kind, pure=True)
         TaskExecutor(graph, {name: handler}).run(only=task.id)
         done = graph.get(task.id)
         if done.status != S.SUCCEEDED:
             raise RuntimeError(f"{name}: {done.status.value}")
         item = store.get(done.output_id)
+        if callable(expected):
+            expected = expected()
         if (item.kind != kind or item.inputs != spec.inputs or item.producer_task_id != task.id
                 or item.content_hash != sha(expected) or item.status == A.REJECTED):
             raise IntegrityError("Unexpected stage output")
         if not draft and item.status == A.DRAFT:
             item = store.decide(item.id, A.VERIFIED)
         records.append(item.id)
+        if cross:
+            captured.append(item)
         return item
 
     if remote:
@@ -182,14 +212,27 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
         security = inspect(snapshot)
         scan = stage("forge.scan", "security_report", (snap,),
                      lambda data, _: Result(inspect(data[0])), security)
-        documents = index(snapshot)
-        docs = stage("docs.index", "indexed_text", (snap, scan),
-                     lambda data, _: Result(index(data[0])), documents)
+        if cross:
+            if public_academy.blocked(snapshot, security):
+                display_notice("Forge riskli kalıp buldu. Academy aktarımı ve teslim engellendi.")
+                return S.BLOCKED, None
+            # Extract only after the graph admits both verified inputs.
+            docs = stage(public_academy.KIND, "indexed_text", (snap, scan),
+                         lambda data, _: Result(public_academy.extract(*data)),
+                         lambda: public_academy.extract(snapshot, security))
+            documents = store.read(docs.id)
+            render_core = public_academy.report
+        else:
+            documents = index(snapshot)
+            docs = stage("docs.index", "indexed_text", (snap, scan),
+                         lambda data, _: Result(index(data[0])), documents)
+            render_core = render
         sources = (search, scan, docs)
-        render_core = render
 
         def rebuild():
-            return render(identity, inspect(snapshot), index(snapshot))
+            checked = inspect(snapshot)
+            evidence = public_academy.extract(snapshot, checked) if cross else index(snapshot)
+            return render_core(identity, checked, evidence)
 
     report = render_core(identity, security, documents)
     summary = stage("review.summary", "summary_draft", sources,
@@ -208,6 +251,8 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
         raise IntegrityError("Report not verified")
     delivery_inputs = [summary, validation]
     provenance = {}
+    if cross:
+        provenance["academy"] = json.loads(documents)["academy"]
     if academy:
         provenance["academy"] = json.loads(documents)
         provenance["forge"] = json.loads(security)
@@ -281,7 +326,11 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
                      "report_path": (target / "rapor.md").relative_to(workspace).as_posix(),
                      "report_sha256": sha(report)})
 
+    if cross and len(manifest) > 65536:
+        raise IntegrityError("Public manifest limit")
+
     def deliver(data, _):
+        guard(delivery.id)
         if data != (report, *(store.read(i.id) for i in delivery_inputs[1:])):
             raise IntegrityError("Delivery input mismatch")
         _publish_directory(target, data[0], manifest)
