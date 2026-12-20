@@ -61,3 +61,22 @@ Yalnız mevcut terminal ve ApprovalGate karar verebilir. Forge bağımsız çal�
 **Tekrar hazırla** yalnızca ilk Academy belge kaydında çıktı üretmeden gerçekleşen, işlem geçmişi doğrulanmış yerel depolama veya işleyici hatalarında açılır. Belgeler değişmemiş olmalıdır. TaskGraph sınırı iki yeniden denemedir. Düğme görevi beklemeye alır. Başlatmak için ayrı **Çalıştır** gerekir. İzin bekleyen, yürütülen, kesilen veya dış etkisi belirsiz adımlarda genel yeniden deneme yapılmaz.
 
 Akışlar birbirinden yalıtılmıştır. Academy → Forge → Academy ve Scout → Forge → Scout zincirleri doğrulanmış çıktılar kullanır. DRAFT raporu yalnız doğrulama düğümü okuyabilir. Bir Scout araştırması özel Academy belgelerine otomatik erişemez.
+
+## Sprint 14.1 — Academy teslim onayına dön
+
+Bu işlem yalnızca Genel Müdürlük üzerinden kaydedilmiş bir Academy planının son yerel teslimi içindir. Scout'un [ayrı kurtarma yolu](TESLIM_KURTARMA.md) değişmedi.
+
+### Windows kabul testi
+
+1. Kontrol merkezini kapatın. Görevin oluşturulduğu çalışma kopyasında yukarıdaki güncelleme komutlarını kullanın. Yeni bir kopyada eski görevler görünmez.
+2. **Genel Müdürlük → Kayıtlı planlar** bölümünde **Academy** ve **Onay bekliyor** filtrelerini seçin. Doğru üst görev adını ve kimliğini kontrol edin.
+3. İlk beş aşamanın tamamlandığını, son aşamanın **Teslim** olduğunu doğrulayın. Normal **Çalıştır** düğmesi kapalı kalmalıdır.
+4. **Teslim onayına dön** seçin. Ayrı terminalde üst görev kimliğini, belge ve rapor SHA-256 özetlerini, teslim klasörünü kontrol edin. Ağ, tarama veya yeni belge incelemesi için izin istenmemelidir.
+5. Yalnızca teslimi kabul ediyorsanız ekrandaki yeni kodla `APPROVE <kod>` girin. Açılı parantezleri yazmayın. Eski kodu kullanmayın. Bilinçli ret için `REJECT <kod>` girilir ve karar kesindir.
+6. Sonuç mesajını bekleyin. Terminali kapatmak için Enter'a basın. **Yenile** seçin ve durum filtresini **Tümü** yapın. Kabulden sonra **Tamamlandı**, **Doğrulandı**, rapor ve manifest özetleri görünmelidir. Aynı görev tekrar teslim edilemez.
+
+### Kurtarma sınırları
+
+Mevcut belge kümesinin özeti, doğrulanmış beş çıktı, görev ilişkileri ve karar geçmişi kontrol edilir. Önceki aşamalar çalıştırılmaz. İlk aşamalarda yeniden deneme geçmişi, eksik veya değişmiş kaynak, önceki karar, etkin yürütücü, açık işlem kaydı, mevcut hedef veya yarım kalmış geçici teslim dizini varsa kurtarma engellenir. Başka bir oturum açıksa işlemin bitmesini bekleyip yenileyin.
+
+Terminalin kapanması veya hatalı kod kabul anlamına gelmez. Karar kaydedildikten sonra kesinti yaşanırsa otomatik yeniden teslim yoktur. Belirsiz durumlarda görev kimliği ve hata mesajıyla inceleme isteyin. Dosyaları veya veritabanını elle değiştirmeyin. Onay kodunu paylaşmayın.

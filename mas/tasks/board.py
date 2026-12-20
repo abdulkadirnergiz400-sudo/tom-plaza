@@ -9,6 +9,7 @@ from .review_source import sha, pack
 
 LIMIT = 100
 KINDS = (sub.KIND, "forge.scan", "academy.index", "review.summary", "validate", "deliver")
+OUTPUTS = ("search_results", "security_report", "indexed_text", "summary_draft", "validation_report")
 DEPARTMENTS = ("Tümü", "Academy", "Forge", "Scout")
 STATES = ("Tümü", "Bekliyor", "Onay bekliyor", "Tamamlandı", "Hata", "Kesildi",
           "Reddedildi", "Çalışıyor", "Engelli", "İptal edildi")
@@ -85,8 +86,7 @@ def inspect(db, root, ident):
             if not re.fullmatch("[0-9a-f]{32}", output or ""):
                 raise ValueError
             if kind != "deliver":
-                output_kind = ("search_results", "security_report", "indexed_text",
-                               "summary_draft", "validation_report")[index]
+                output_kind = OUTPUTS[index]
                 try:
                     # Validation promotes the summary atomically. Before that point
                     # only check its provenance and bytes, never issue a receipt.

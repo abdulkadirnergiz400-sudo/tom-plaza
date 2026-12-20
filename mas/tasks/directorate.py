@@ -1,5 +1,5 @@
 """Deterministic plans bound to existing Academy and Scout task scopes."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Tuple
 
 from mas.artifacts import ArtifactStore
@@ -229,6 +229,14 @@ def _entry(db, root, plan):
                 or any(event != (attempt, "permission_denied") for event in events[1:])
                 or db.execute("SELECT 1 FROM execution_claims WHERE task_id=?", (task,)).fetchone()):
             raise PermissionError
+        if plan.template == LOCAL and kind == "deliver":
+            from .delivery_recovery import academy_plan, idle
+            try:
+                if idle(root):
+                    academy_plan(db, root, plan, entry)
+                    entry = replace(entry, delivery_ready=True)
+            except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError, OverflowError):
+                pass  # Keep the pending row visible, with no recovery action.
     if entry.pending:
         retries, = db.execute("SELECT retries FROM tasks WHERE id=?", (plan.child,)).fetchone()
         if not _clean(db, plan.child, retries):
@@ -250,7 +258,8 @@ class Line:
     def detail(self):
         message = self.plan.label() + "\n" + self.entry.detail()
         if self.entry.delivery_ready:
-            message += "\nGerçek Görevler → Scout → Teslim onayına dön"
+            message += ("\nGerçek Görevler → Scout → Teslim onayına dön" if self.entry.scout else
+                        "\nYalnız yerel teslim bekliyor. Teslim onayına dön ile yeni karar verin.")
         elif self.entry.state == "Onay bekliyor":
             message += "\nKarar yalnızca ilgili terminalde verilir."
         elif self.retry:
@@ -258,6 +267,13 @@ class Line:
         elif self.entry.state in ("Hata", "Kesildi"):
             message += "\nOtomatik tekrar yok. Kayıt ve çıktı bütünlüğünü kontrol edin."
         return message
+
+
+def resume_academy(line, terminal):
+    if (line.plan.template != LOCAL or line.plan.child != line.entry.ident or not line.entry.delivery_ready
+            or line.entry.scout or status(line.plan) != line.entry):
+        raise PermissionError
+    terminal.delivery(line.plan.ident, academy=True)
 
 
 def dashboard(team="Tümü", state="Tümü", offset=0):

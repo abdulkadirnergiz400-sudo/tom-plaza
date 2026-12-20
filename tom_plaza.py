@@ -275,6 +275,10 @@ def directorate_worker(result, action, fields, plan, filters, terminal, selected
             if action == "record":
                 plan = api.save(fields, plan)
                 notice = "Kaydedildi."
+            elif action == "recover":
+                api.resume_academy(selected, terminal)
+                result.put(("Academy teslim terminali açıldı. Yeni karar sonrası Yenile seçin.", plan, None, False))
+                return
             elif action == "launch":
                 api.launch(selected.plan, terminal)
                 result.put(("Terminal açıldı. Karar sonrası Yenile seçin.", plan, None, False))
@@ -378,7 +382,8 @@ class DirectorateForm:
         self.rank.pack(side="left")
         self.buttons = {}
         for key, title in (("priority", "Önceliği kaydet"), ("cancel", "İptal et"),
-                           ("retry", "Tekrar hazırla"), ("launch", "Çalıştır")):
+                           ("retry", "Tekrar hazırla"), ("launch", "Çalıştır"),
+                           ("recover", "Teslim onayına dön")):
             button = view.button(row, title, lambda k=key: self.request(k))
             button.pack(side="left", padx=2)
             self.buttons[key] = button
@@ -422,6 +427,8 @@ class DirectorateForm:
         if item.entry.pending:
             for key in ("cancel", "launch"):
                 self.buttons[key].configure(state="normal")
+        if item.entry.delivery_ready and not item.entry.scout:
+            self.buttons["recover"].configure(state="normal")
         if item.retry:
             self.buttons["retry"].configure(state="normal")
         self.message = self.summary + "\n" + item.detail()
