@@ -88,7 +88,14 @@ def inspect(db, root, ident):
                 output_kind = ("search_results", "security_report", "indexed_text",
                                "summary_draft", "validation_report")[index]
                 try:
-                    item, digest, links, _ = sub.center.artifact(db, root, task, output_kind, scope)
+                    # Validation promotes the summary atomically. Before that point
+                    # only check its provenance and bytes, never issue a receipt.
+                    if kind == "review.summary" and (len(rows) == 4 or (
+                            len(rows) == 5 and rows[4][1] == "validate"
+                            and rows[4][2] in ("pending", "running", "interrupted", "failed", "cancelled"))):
+                        item, digest, links = sub.center.pending_summary(db, root, task, scope)
+                    else:
+                        item, digest, links, _ = sub.center.artifact(db, root, task, output_kind, scope)
                 except (ValueError, OSError, KeyError, TypeError, IndexError, RecursionError):
                     return Entry(ident, params["project"], max(stamps), "Hata",
                                  tuple(stages) + (("Forge" if index == 1 else "Academy",
