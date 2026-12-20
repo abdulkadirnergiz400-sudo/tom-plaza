@@ -365,7 +365,10 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) != 3 or sys.argv[1] not in ("--submission", "--network"):
             raise ValueError
-        action = resume_network if sys.argv[1] == "--network" else run
+        # With python -m, this file runs as __main__. Use the same module
+        # as pipeline for both snapshots so NetworkWait has one type.
+        from . import scout_ui
+        action = scout_ui.resume_network if sys.argv[1] == "--network" else scout_ui.run
         state, _ = action(sys.argv[2])
     except (Exception, KeyboardInterrupt):
         state = None

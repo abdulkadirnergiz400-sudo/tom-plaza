@@ -176,3 +176,16 @@ class NetworkResume(TestCase):
         with terminal(), patch("builtins.input", side_effect=AssertionError), self.assertRaises(ValueError):
             scout.resume_network(self.task)
         self.assertFalse(self.fake.calls)
+
+    def test_network_module_entry_point(self):
+        # Exercise the GUI's python -m path, not just the imported function.
+        import runpy
+        import warnings
+        self.pause()
+        with terminal("REJECT"), patch("sys.argv", ["scout_ui", "--network", self.task]), \
+                warnings.catch_warnings(), self.assertRaises(SystemExit):
+            warnings.filterwarnings("ignore", message=".*scout_ui.*found in sys.modules", category=RuntimeWarning)
+            runpy.run_module("mas.tasks.scout_ui", run_name="__main__", alter_sys=True)
+        self.assertFalse(self.fake.calls)
+        self.assertEqual(self.item().state, "Reddedildi")
+        self.assertEqual(self.sql("SELECT decision FROM operator_decisions"), [("rejected",)])
