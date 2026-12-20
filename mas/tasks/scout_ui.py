@@ -186,8 +186,12 @@ def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
             raise ValueError
         stamps.append(stamp)
         ids.append(task)
-        _decision(db, scope, task, status, gated)
-        label = "Reddedildi" if status == "cancelled" and gated else states[status]
+        cancelled_before_start = (i == 0 and status == "cancelled" and
+            db.execute("SELECT attempt,event FROM execution_events WHERE task_id=? LIMIT 2",
+                       (task,)).fetchall() == [(1, "plan_cancelled")])
+        _decision(db, scope, task, status, gated and not cancelled_before_start)
+        label = ("Reddedildi" if status == "cancelled" and gated and not cancelled_before_start
+                 else states[status])
         if status == "succeeded":
             item, digest, links, content = center.artifact(db, root, task, OUTPUTS[i], scope)
             actual = db.execute("""SELECT position,parent FROM artifact_inputs WHERE child=?

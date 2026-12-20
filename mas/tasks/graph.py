@@ -310,25 +310,29 @@ class TaskGraph:
         if approved is not False:
             raise InvalidTransition("Caller approval is not an authorization record")
         with self.store._write() as db:
-            task = self._record(db, ident)
-            if db.execute("SELECT 1 FROM execution_claims WHERE task_id=?", (ident,)).fetchone():
-                raise InvalidTransition("Executor owns task")
-            start = S.AWAITING_APPROVAL if task.requires_approval else S.RUNNING
-            allowed = {
-                S.BLOCKED: {S.CANCELLED},
-                S.PENDING: {start, S.CANCELLED},
-                S.AWAITING_APPROVAL: {S.CANCELLED},
-                S.RUNNING: {S.FAILED, S.INTERRUPTED, S.CANCELLED},
-                S.INTERRUPTED: {S.FAILED, S.CANCELLED},
-                S.FAILED: {S.PENDING} if task.retries < task.max_retries else set(),
-            }
-            if target not in allowed.get(task.status, set()):
-                raise InvalidTransition((task.status, target))
-            if target == S.RUNNING and not self._allowed(db, task.kind, task.inputs):
-                raise InvalidTransition("Unavailable input")
-            db.execute("""UPDATE tasks SET status=?,retries=retries+?,updated_at=CURRENT_TIMESTAMP
-                          WHERE id=?""", (target.value, int(target == S.PENDING), ident))
-            return self._record(db, ident)
+            return self._transition(db, ident, target)
+
+    def _transition(self, db, ident, target):
+        """Share the transition rules with atomic, scoped management operations."""
+        task = self._record(db, ident)
+        if db.execute("SELECT 1 FROM execution_claims WHERE task_id=?", (ident,)).fetchone():
+            raise InvalidTransition("Executor owns task")
+        start = S.AWAITING_APPROVAL if task.requires_approval else S.RUNNING
+        allowed = {
+            S.BLOCKED: {S.CANCELLED},
+            S.PENDING: {start, S.CANCELLED},
+            S.AWAITING_APPROVAL: {S.CANCELLED},
+            S.RUNNING: {S.FAILED, S.INTERRUPTED, S.CANCELLED},
+            S.INTERRUPTED: {S.FAILED, S.CANCELLED},
+            S.FAILED: {S.PENDING} if task.retries < task.max_retries else set(),
+        }
+        if target not in allowed.get(task.status, set()):
+            raise InvalidTransition((task.status, target))
+        if target == S.RUNNING and not self._allowed(db, task.kind, task.inputs):
+            raise InvalidTransition("Unavailable input")
+        db.execute("""UPDATE tasks SET status=?,retries=retries+?,updated_at=CURRENT_TIMESTAMP
+                      WHERE id=?""", (target.value, int(target == S.PENDING), ident))
+        return self._record(db, ident)
 
     def complete(self, ident, content, *, kind, meta=None):
         """Publish a draft and mark success together, without running any task."""

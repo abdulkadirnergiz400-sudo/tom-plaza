@@ -1,4 +1,4 @@
-# Genel Müdürlük — Sprint 13
+# Genel Müdürlük 2.0 — Sprint 14
 
 ## Windows kullanıcı testi
 
@@ -7,7 +7,7 @@ Görevin çalışacağı TOM PLAZA klasöründe PowerShell açın. Yerel değiş
 ```powershell
 git status --short
 git fetch origin
-git switch sprint-13-department-orchestration
+git switch sprint-14-multi-task-orchestration
 git pull --ff-only
 .\tom-control.cmd
 ```
@@ -37,10 +37,27 @@ Git güncellemesi bağlantı gerektirir. Uygulamayı daha sonra doğrudan `tom-c
 
 ## İzleme ve kurtarma
 
-**Kayıtlı planlar** listesi Academy veya Scout filtresiyle 50 kayıtlık sayfalarda açılır. Plan seçip **Yenile** ile ilerlemeyi okuyun. **Gerçek Görevler** panelinde aynı alt isteğin kimliğini ve aşama filtrelerini kullanabilirsiniz. Demo ayrı kalır. Son Scout teslim sorusunda terminal kapanırsa yalnızca uygun kayıtta [Teslim onayına dön](TESLIM_KURTARMA.md) yolunu izleyin. Önceki ağ işlemlerini tekrar başlatmayın. Belirsiz işlemlerde otomatik devam yoktur.
+**Kayıtlı planlar** üst görevleri öncelik ve sonra kayıt sırasına göre onarlı sayfalarda gösterir. Academy veya Scout akışını seçebilirsiniz. Forge filtresi gerçekten tarama aşaması kaydedilmiş planları gösterir. Forge ve durum filtreleri geçerli sayfadaki doğrulanmış satırlara uygulanır. Sayfada eşleşme yoksa **›** ile sonraki sayfaya bakın.
+
+Satıra tıklayıp alttaki aşamaları ve kanıtları okuyun. **Yenile** ile tekrar kontrol edin. Son aşama kaydedilmiş en son düğümdür. Onay bekleyen bir adım açık bir terminal olduğunu garanti etmez. Gösterilen durumlar tahmin içermez. Kanıt doğrulanamıyorsa hata veya gizlenen kayıt sayısı gösterilir. Aktif yazma sırasında liste okunamazsa işlem sonrasında yenileyin.
+
+ **Gerçek Görevler** panelinde aynı alt isteğin kimliğini ve aşama filtrelerini kullanabilirsiniz. Demo ayrı kalır. Son Scout teslim sorusunda terminal kapanırsa yalnızca uygun kayıtta [Teslim onayına dön](TESLIM_KURTARMA.md) yolunu izleyin. Önceki ağ işlemlerini tekrar başlatmayın. Belirsiz işlemlerde otomatik devam yoktur.
 
 ## Yetki ve veri sınırları
 
 Üst plan ve ilk TaskGraph düğümü aynı ArtifactStore yazma işleminde kaydedilir. Mevcut SQLite dosyasındaki department_plans tablosu kullanıcıya, şablona, proje ve sürüme, alt görev kimliğine bağlıdır. Önceki görevler otomatik olarak sahiplenilmez. Durum alt görevlerden ve teslim kanıtlarından yeniden hesaplanır. Bozuk kayıt, eksik dosya veya etkin yazma işlemi varsa güvenli şekilde durup yenileyin. Veritabanını elle değiştirmeyin.
 
 Yalnız mevcut terminal ve ApprovalGate karar verebilir. Forge bağımsız çalışmaz, depo kodu yürütmez. E-ticaret ve içerik planlama aşamasındadır. Model, medya veya yayın işlemi yoktur.
+
+## Çoklu görev kabul testi
+
+1. Önce mevcut Sprint 13 kayıtlarını kontrol edin. Öncelik varsayılan olarak **Normal** görünür. İlk öncelik değişikliği aynı veritabanına bir sütun ekler.
+2. Yukarıdaki örneklerle iki ayrı plan kaydedin. Eski testlerle çakışmaması için ad ve amaca **Sprint 14** ekleyin. **Çalıştır** seçmeden iki plan da beklemelidir.
+3. Bir satırı seçip **Yüksek** ve **Önceliği kaydet** seçin. Diğerini **Düşük** yapın. Yeniden açıp sıralamayı kontrol edin. Öncelik otomatik başlatma veya yürütme sırası emri vermez.
+4. Academy planını başlatın. Teslim sorusunu açık tutarak **Yenile** ve **Onay bekliyor** filtresini deneyin. Terminalde karar verin. Kabul ettiyseniz **Tamamlandı** filtresinde rapor ve manifest özetlerini kontrol edin. Scout hâlâ beklemelidir.
+5. Scout planını seçip çalıştırın. İki ağ izni ve teslim kararını ayrı ayrı kontrol edin. Forge filtresini ve terminal sonrası iki planın ayrı sonuçlarını doğrulayın.
+6. Üçüncü bir deneme planını **Çalıştır** öncesi seçip **İptal et** onayını verin. Durum **İptal edildi** olmalı. Terminalde reddedilen istek ise **Reddedildi** olarak görünür. İkisi de yeniden başlatılamaz.
+
+**Tekrar hazırla** yalnızca ilk Academy belge kaydında çıktı üretmeden gerçekleşen, işlem geçmişi doğrulanmış yerel depolama veya işleyici hatalarında açılır. Belgeler değişmemiş olmalıdır. TaskGraph sınırı iki yeniden denemedir. Düğme görevi beklemeye alır. Başlatmak için ayrı **Çalıştır** gerekir. İzin bekleyen, yürütülen, kesilen veya dış etkisi belirsiz adımlarda genel yeniden deneme yapılmaz.
+
+Akışlar birbirinden yalıtılmıştır. Academy → Forge → Academy ve Scout → Forge → Scout zincirleri doğrulanmış çıktılar kullanır. DRAFT raporu yalnız doğrulama düğümü okuyabilir. Bir Scout araştırması özel Academy belgelerine otomatik erişemez.

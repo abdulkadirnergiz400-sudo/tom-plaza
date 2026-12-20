@@ -84,6 +84,20 @@ def inspect(db, root, ident):
         if status == "succeeded":
             if not re.fullmatch("[0-9a-f]{32}", output or ""):
                 raise ValueError
+            if kind != "deliver":
+                output_kind = ("search_results", "security_report", "indexed_text",
+                               "summary_draft", "validation_report")[index]
+                try:
+                    item, digest, links, _ = sub.center.artifact(db, root, task, output_kind, scope)
+                except (ValueError, OSError, KeyError, TypeError, IndexError, RecursionError):
+                    return Entry(ident, params["project"], max(stamps), "Hata",
+                                 tuple(stages) + (("Forge" if index == 1 else "Academy",
+                                                   "Çıktı doğrulanamadı", "Hata"),))
+                actual = db.execute("""SELECT position,parent FROM artifact_inputs WHERE child=?
+                                    ORDER BY position LIMIT 5""", (item,)).fetchall()
+                if (item != output or links != parents or actual != list(enumerate(parents))
+                        or (not index and params["set"] != digest)):
+                    raise ValueError
             if kind == "deliver":
                 try:
                     receipt = sub.delivery(db, root, scope, params, task)
