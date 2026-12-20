@@ -1,4 +1,5 @@
 """Registered public GitHub reviews. Only the interactive entry point runs the pipeline."""
+from dataclasses import dataclass
 from datetime import datetime
 import json
 import sys
@@ -107,6 +108,55 @@ def check_running(root, scope, ident, current, parents):
                 raise ValueError
 
 
+@dataclass(frozen=True, repr=False)
+class NetworkWait:
+    ident: str
+    task: str
+    kind: str
+    scope: tuple
+    params: dict
+    pin: bytes | None
+    history: tuple
+
+
+def _unused_network(db, scope, task, ids):
+    from .delivery_recovery import _unused
+    _unused(db, scope, task)
+    if db.execute("""SELECT 1 FROM execution_claims
+                     UNION ALL SELECT 1 FROM task_edges WHERE depends_on=? LIMIT 1""",
+                  (task,)).fetchone():
+        raise PermissionError
+    decisions = db.execute("""SELECT task_id FROM operator_decisions WHERE
+        (project=? AND version=?) OR task_id=? OR task_id=? LIMIT 2""",
+                           (*scope, ids[0], task)).fetchall()
+    if decisions != [(ident,) for ident in ids[:-1]]:
+        raise PermissionError
+    return tuple(db.execute("SELECT seq,event FROM execution_events WHERE task_id=? ORDER BY seq LIMIT 1025",
+                            (task,)))
+
+
+def network_review(root, task):
+    from .board import LABELS
+    if not sub.HEX.fullmatch(task):
+        raise ValueError
+    with sub.reader(root) as db:
+        (ident,), = db.execute("""SELECT a.id FROM tasks a JOIN tasks t
+            ON a.project=t.project AND a.version=t.version WHERE a.kind='scout.resolve'
+              AND t.id=? AND t.kind IN ('scout.resolve','scout.fetch')
+              AND t.status='awaiting_approval' LIMIT 2""", (task,))
+        scope, params = stored(db, ident)
+        return _stages(db, root, ident, scope, params, LABELS, network=task)
+
+
+def resume_network(task):
+    from .pipeline import github_review
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise PermissionError
+    root = sub.workspace()
+    wait = network_review(root, task)
+    return github_review(wait.params["url"], root, registered=wait.ident, network_wait=wait)
+
+
 def run(ident):
     from .pipeline import github_review
     if not sys.stdin.isatty() or not sys.stdout.isatty():
@@ -130,13 +180,11 @@ def _decision(db, scope, task, status, gated):
         raise ValueError
     events = [row[0] for row in db.execute("""SELECT event FROM execution_events WHERE task_id=? AND attempt=1
                            ORDER BY seq LIMIT 1030""", (task,))]
-    if db.execute("SELECT kind FROM tasks WHERE id=?", (task,)).fetchone() == ("deliver",):
-        # Terminal EOF or an invalid nonce is not a decision. Only those events
-        # may occur between the original delivery prompt and a later decision.
-        start = 1
-        while start < len(events) and events[start] == "permission_denied":
-            start += 1
-        events = events[:1] + events[start:]
+    # Only unanswered prompts can precede the one durable gate decision.
+    start = 1
+    while start < len(events) and events[start] == "permission_denied":
+        start += 1
+    events = events[:1] + events[start:]
     expected = ["approval_required", decision, "cancelled" if decision == "rejected" else "external_intent"]
     if events[:3] != expected or (status == "succeeded" and events != expected + ["succeeded"]):
         raise ValueError
@@ -198,7 +246,7 @@ def entry(db, root, ident):
                      if crossflow.coordinated(scope) else "", scout=True)
 
 
-def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
+def _stages(db, root, ident, scope, plan_params, states, *, recovery=False, network=None):
     from .board import Entry
     rows = db.execute("""SELECT id,kind,status,output_id,updated_at,inputs,params,params_hash,
         requires_approval,max_retries,retries FROM tasks WHERE project=? AND version=?
@@ -277,6 +325,9 @@ def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
         title = "Academy · Public belge dizini" if cross and i == 3 else LABELS[i]
         stages.append((team, title, label))
     eligible = False
+    network_task = ""
+    if network is not None and (len(rows) > 2 or ids[-1] != network or rows[-1][2] != "awaiting_approval"):
+        raise PermissionError
     if waiting:
         from .delivery_recovery import prepare, idle
         plan = prepare(db, root, scope, ids, chain, data, fetch_params)
@@ -286,7 +337,18 @@ def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
         receipt = ("Yalnız yerel teslim bekliyor. Teslim onayına dön ile yeni terminal açın."
                    if eligible else "Başka işlem açık. Terminali kontrol edip yenileyin.")
     elif stages[-1][2] == "Onay bekliyor":
-        receipt = "Ağ izni bekliyor. Teslim onayına dön kullanılamaz."
+        from .delivery_recovery import idle
+        if len(rows) > 2:
+            raise PermissionError
+        history = _unused_network(db, scope, ids[-1], ids)
+        if network is not None:
+            return NetworkWait(ident, network, rows[-1][1], scope, plan_params,
+                               data[0] if data else None, history)
+        if idle(root):
+            network_task = ids[-1]
+            receipt = "Ağ izni bekliyor. Ağ onayına dön ile yeni kod alın."
+        else:
+            receipt = "Ağ izni bekliyor. Mevcut terminali kontrol edin."
     state = stages[-1][2]
     if state == "Tamamlandı" and not receipt:
         state = "Kesildi"
@@ -296,15 +358,16 @@ def _stages(db, root, ident, scope, plan_params, states, *, recovery=False):
     if cross and state in ("Kesildi", "Hata", "Reddedildi", "İptal edildi"):
         receipt = f"{stages[-1][1]} · {state}. Sonraki aşamalar için doğrulanmış çıktı yok."
     return Entry(ident, crossflow.TEMPLATE if cross else "Scout · " + scope[0][len(PREFIX):][:10], max(stamps), state,
-                 tuple(stages), receipt, scout=True, delivery_ready=eligible)
+                 tuple(stages), receipt, scout=True, delivery_ready=eligible, network_task=network_task)
 
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 3 or sys.argv[1] != "--submission":
+        if len(sys.argv) != 3 or sys.argv[1] not in ("--submission", "--network"):
             raise ValueError
-        state, _ = run(sys.argv[2])
+        action = resume_network if sys.argv[1] == "--network" else run
+        state, _ = action(sys.argv[2])
     except (Exception, KeyboardInterrupt):
-        raise SystemExit("Scout durdu. Görev kaydını ve izinleri kontrol edin.") from None
-    print(state.value)
-    raise SystemExit(0 if state.value == "succeeded" else 1)
+        state = None
+    from .approval import finish_terminal
+    finish_terminal(state)

@@ -27,6 +27,7 @@ class Entry:
     receipt: str = ""
     scout: bool = False
     delivery_ready: bool = False
+    network_task: str = ""
 
     @property
     def pending(self):
@@ -170,6 +171,9 @@ def page(department="Tümü", state="Tümü", offset=0):
 
 
 def resume(terminal, selected):
+    if selected.scout and selected.network_task:
+        terminal.network(selected.ident, selected.network_task)
+        return
     if not selected.pending:
         raise ValueError
     if selected.scout:

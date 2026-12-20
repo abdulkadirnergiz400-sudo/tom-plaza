@@ -97,3 +97,11 @@ Bu işlem yalnızca Genel Müdürlük üzerinden kaydedilmiş bir Academy planı
 Mevcut belge kümesinin özeti, doğrulanmış beş çıktı, görev ilişkileri ve karar geçmişi kontrol edilir. Önceki aşamalar çalıştırılmaz. İlk aşamalarda yeniden deneme geçmişi, eksik veya değişmiş kaynak, önceki karar, etkin yürütücü, açık işlem kaydı, mevcut hedef veya yarım kalmış geçici teslim dizini varsa kurtarma engellenir. Başka bir oturum açıksa işlemin bitmesini bekleyip yenileyin.
 
 Terminalin kapanması veya hatalı kod kabul anlamına gelmez. Karar kaydedildikten sonra kesinti yaşanırsa otomatik yeniden teslim yoktur. Belirsiz durumlarda görev kimliği ve hata mesajıyla inceleme isteyin. Dosyaları veya veritabanını elle değiştirmeyin. Onay kodunu paylaşmayın.
+
+## Scout ve çoklu planlarda kesilen ağ onayı
+
+Terminal bir karar kaydetmeden kapanırsa **Yenile** ile aynı planı seçin. **Ağ onayına dön** yalnızca bekleyen izin, kullanıcı, plan, görev zinciri ve önceki kanıtlar doğrulanırsa kullanılabilir. Açık yürütücü, işlem kaydı, bekleyen adımda karar veya çıktı varsa tekrar başlatmayın. Belirsiz işlemlerde kayıtları inceleyin.
+
+1. **Ağ onayına dön** ile terminal açın. İlk izin depo bilgileri, ikinci izin sabit commit içeriği içindir. İkincide önceki depo sorgusu tekrarlanmaz.
+2. Hedefi kontrol edin. Kabul için `APPROVE`, ret için `REJECT` yazın, tek boşluk bırakıp o an gösterilen sekiz karakteri girin. Enter'a basın. Kodu paylaşmayın. Hatalı girişlerde en fazla iki ek deneme yapılabilir. Her denemede kod değişir. Ret kesin karardır.
+3. Sonraki izinler ayrı ayrı sorulur. Teslim için ayrıca karar verin. Sonuç mesajını bekleyin, Enter ile çıkın ve panoyu yenileyin. Yeni plan oluşturmayın.

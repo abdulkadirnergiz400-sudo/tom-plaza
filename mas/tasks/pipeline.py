@@ -54,8 +54,8 @@ def review(source, workspace, *, gate=None, ollama_model=None):
     return _review(graph, workspace, gate, snapshot, identity, digest, ollama_model=ollama_model)
 
 
-def _network(graph, spec, kind, function, gate, parents=()):
-    task = graph.add_task(spec, parents)
+def _network(graph, spec, kind, function, gate, parents=(), *, wait=None):
+    task = graph.get(wait.task) if wait else graph.add_task(spec, parents)
 
     def gated(data, params):
         if public_academy.coordinated(graph.scope):
@@ -66,7 +66,19 @@ def _network(graph, spec, kind, function, gate, parents=()):
         return function(data, params)
 
     handler = Handler(gated, kind, pure=False)
-    TaskExecutor(graph, {spec.kind: handler}, gate).run(only=task.id)
+    executor = TaskExecutor(graph, {spec.kind: handler}, gate)
+    if wait:
+        from .scout_ui import network_review
+
+        def recheck():
+            if (task.params != spec.params or tuple(spec.inputs) != task.inputs
+                    or network_review(graph.store.db.parent.parent, task.id) != wait):
+                raise PermissionError
+
+        executor.resume_approval(task.id, spec.kind, recheck,
+                                 lambda: display_notice("Yalnız bekleyen ağ izni için yeni karar isteniyor."))
+    else:
+        executor.run(only=task.id)
     state = graph.get(task.id)
     if state.status != S.SUCCEEDED:
         return state.status, None
@@ -78,25 +90,35 @@ def _network(graph, spec, kind, function, gate, parents=()):
     return state.status, item
 
 
-def github_review(url, workspace, *, gate=None, ollama_model=None, academy=None, registered=None):
+def github_review(url, workspace, *, gate=None, ollama_model=None, academy=None, registered=None,
+                  network_wait=None):
     from .github_source import fetch, intent, inventory, repository, resolve
     repository(url)
     workspace = local(workspace)
+    if network_wait is not None and registered is None:
+        raise PermissionError
     if registered is not None:
-        from .scout_ui import pending
+        from .scout_ui import pending, network_review
         from .submission import workspace as trusted_root
         if (workspace != trusted_root() or academy is not None or ollama_model is not None
                 or gate is not None):
             raise PermissionError
-        scope, params = pending(workspace, registered)
+        if network_wait is None:
+            scope, params = pending(workspace, registered)
+        else:
+            if (registered != network_wait.ident
+                    or network_review(workspace, network_wait.task) != network_wait):
+                raise PermissionError
+            scope, params = network_wait.scope, network_wait.params
         if params["url"] != url:
             raise ValueError
         gate = ApprovalGate({(*scope, kind): {principal()}
-                             for kind in ("scout.resolve", "scout.fetch", "deliver")})
+                             for kind in ("scout.resolve", "scout.fetch", "deliver")}, retry_input=True)
     else:
         scope = academy.scope if academy else ("github-" + sha(url.encode()), "github-v1")
         params = intent("scout.resolve", url, "DEFAULT_REF_ONLY", uuid4().hex)
-    store = ArtifactStore(workspace, max_artifact_bytes=4_000_000, max_read_bytes=6_000_000)
+    store = ArtifactStore(workspace, max_artifact_bytes=4_000_000, max_read_bytes=6_000_000,
+                          existing_only=network_wait is not None)
     graph = TaskGraph(store, *scope)
     spec = Task("scout.resolve", params=params, requires_approval=True, max_retries=0)
     resolved_here = False
@@ -108,13 +130,21 @@ def github_review(url, workspace, *, gate=None, ollama_model=None, academy=None,
         resolved_here = True
         return Result(pack(resolve(url)))
 
-    if registered is not None and graph.get(registered).status != S.PENDING:
-        raise PermissionError
-    status, search = _network(graph, spec, "search_results", metadata, gate)
-    if search is None:
-        return status, None
-    if registered is not None and (not resolved_here or search.producer_task_id != registered):
-        raise PermissionError
+    fetch_wait = network_wait if network_wait and network_wait.kind == "scout.fetch" else None
+    if fetch_wait:
+        # Never resolve HEAD again after the operator has approved metadata.
+        search = store.get(graph.get(registered).output_id)
+        if (search.status != A.VERIFIED or search.producer_task_id != registered
+                or store.read(search.id) != fetch_wait.pin):
+            raise PermissionError
+    else:
+        if registered is not None and not network_wait and graph.get(registered).status != S.PENDING:
+            raise PermissionError
+        status, search = _network(graph, spec, "search_results", metadata, gate, wait=network_wait)
+        if search is None:
+            return status, None
+        if registered is not None and (not resolved_here or search.producer_task_id != registered):
+            raise PermissionError
     pin = json.loads(store.read(search.id))
     params = intent("scout.fetch", url, pin["commit"], "pinned")
     # Recheck HEAD each invocation. Reuse the original provenance for the
@@ -123,9 +153,12 @@ def github_review(url, workspace, *, gate=None, ollama_model=None, academy=None,
         previous = db.execute("""SELECT id FROM tasks WHERE project=? AND version=?
             AND kind='scout.fetch' AND params_hash=? ORDER BY rowid LIMIT 1""",
                               (*graph.scope, sha(pack(params)))).fetchone()
-    if previous and registered is not None:
+    if fetch_wait:
+        if not previous or previous[0] != fetch_wait.task:
+            raise PermissionError
+    elif previous and registered is not None:
         raise PermissionError
-    if previous:
+    elif previous:
         original = graph.get(previous[0])
         search = store.get(original.inputs[0])
         old = json.loads(store.read(search.id))
@@ -135,7 +168,7 @@ def github_review(url, workspace, *, gate=None, ollama_model=None, academy=None,
     spec = Task("scout.fetch", (search.id,), params, requires_approval=True, max_retries=0)
     status, snap = _network(graph, spec, "repo_snapshot",
                             lambda data, _: Result(fetch(json.loads(data[0]))), gate,
-                            (search.producer_task_id,))
+                            (search.producer_task_id,), wait=fetch_wait)
     if snap is None:
         return status, None
     snapshot = store.read(snap.id)

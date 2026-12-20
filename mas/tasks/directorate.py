@@ -283,6 +283,13 @@ class Line:
         return message
 
 
+def resume_network(line, terminal):
+    if (line.plan.template not in (CROSS, PUBLIC) or not line.entry.network_task
+            or status(line.plan) != line.entry):
+        raise PermissionError
+    board.resume(terminal, line.entry)
+
+
 def resume_academy(line, terminal):
     if not line.academy_delivery_ready or status(line.plan) != line.entry:
         raise PermissionError
