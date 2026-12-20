@@ -44,7 +44,7 @@ class CrossFlow(TestCase):
     def test_public_report_and_provenance(self):
         state, folder = self.execute()
         self.assertEqual(state, S.SUCCEEDED)
-        report = (folder / "rapor.md").read_text()
+        report = (folder / "rapor.md").read_text(encoding="utf-8")
         manifest = json.loads((folder / "manifest.json").read_bytes())
         self.assertIn("PDF belgelerini okuma [README.md, satır 2]", report)
         self.assertIn("Veri kaybı riski", report)
