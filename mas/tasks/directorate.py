@@ -221,6 +221,13 @@ def _clean(db, child, retries, failed=False):
 def _entry(db, root, plan):
     inspect = board.inspect if plan.template == LOCAL else scout_ui.entry
     entry = inspect(db, root, plan.child)
+    # Scout maps malformed evidence to a generic error. Never list an
+    # unverified network prompt as a legitimate failed plan.
+    if entry.state == "Hata" and plan.template != LOCAL and db.execute("""
+            SELECT 1 FROM tasks WHERE (project,version)=(SELECT project,version FROM tasks WHERE id=?)
+            AND kind IN ('scout.resolve','scout.fetch') AND status='awaiting_approval' LIMIT 1""",
+            (plan.child,)).fetchone():
+        raise PermissionError
     if entry.state == "Onay bekliyor":
         # A waiting label alone is not evidence of an ApprovalGate prompt.
         task, kind, attempt, gated = db.execute("""SELECT id,kind,retries+1,requires_approval FROM tasks

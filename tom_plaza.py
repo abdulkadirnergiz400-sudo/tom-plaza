@@ -629,7 +629,9 @@ class TaskBoard:
             return
         row = self.entries[keys[0]]
         self.message = row.detail()
-        self.resume.configure(text="Ağ onayına dön" if row.network_task else "Terminalde devam et")
+        if getattr(self, "network_mode", False) != bool(row.network_task):
+            self.network_mode = bool(row.network_task)
+            self.resume.configure(text="Ağ onayına dön" if self.network_mode else "Terminalde devam et")
         self.resume.configure(state="normal" if row.pending or row.network_task else "disabled")
         if hasattr(self, "delivery"):
             self.delivery.configure(state="normal" if row.scout and row.delivery_ready else "disabled")
