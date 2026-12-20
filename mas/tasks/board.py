@@ -9,6 +9,7 @@ from .review_source import sha, pack
 
 LIMIT = 100
 KINDS = (sub.KIND, "forge.scan", "academy.index", "review.summary", "validate", "deliver")
+OUTPUTS = ("search_results", "security_report", "indexed_text", "summary_draft", "validation_report")
 DEPARTMENTS = ("Tümü", "Academy", "Forge", "Scout")
 STATES = ("Tümü", "Bekliyor", "Onay bekliyor", "Tamamlandı", "Hata", "Kesildi",
           "Reddedildi", "Çalışıyor", "Engelli", "İptal edildi")
@@ -84,6 +85,26 @@ def inspect(db, root, ident):
         if status == "succeeded":
             if not re.fullmatch("[0-9a-f]{32}", output or ""):
                 raise ValueError
+            if kind != "deliver":
+                output_kind = OUTPUTS[index]
+                try:
+                    # Validation promotes the summary atomically. Before that point
+                    # only check its provenance and bytes, never issue a receipt.
+                    if kind == "review.summary" and (len(rows) == 4 or (
+                            len(rows) == 5 and rows[4][1] == "validate"
+                            and rows[4][2] in ("pending", "running", "interrupted", "failed", "cancelled"))):
+                        item, digest, links = sub.center.pending_summary(db, root, task, scope)
+                    else:
+                        item, digest, links, _ = sub.center.artifact(db, root, task, output_kind, scope)
+                except (ValueError, OSError, KeyError, TypeError, IndexError, RecursionError):
+                    return Entry(ident, params["project"], max(stamps), "Hata",
+                                 tuple(stages) + (("Forge" if index == 1 else "Academy",
+                                                   "Çıktı doğrulanamadı", "Hata"),))
+                actual = db.execute("""SELECT position,parent FROM artifact_inputs WHERE child=?
+                                    ORDER BY position LIMIT 5""", (item,)).fetchall()
+                if (item != output or links != parents or actual != list(enumerate(parents))
+                        or (not index and params["set"] != digest)):
+                    raise ValueError
             if kind == "deliver":
                 try:
                     receipt = sub.delivery(db, root, scope, params, task)

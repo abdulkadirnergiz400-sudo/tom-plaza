@@ -263,12 +263,38 @@ class Plaza:
         self.root.destroy()
 
 
-def directorate_worker(result, action, fields, plan, filters, terminal):
+def directorate_worker(result, action, fields, plan, filters, terminal, selected=None, rank=None):
     from mas.tasks import directorate as api
     try:
         if action == "preview":
             draft, text = api.propose(fields)
             result.put((text + "\nÖnizleme · Henüz kaydedilmedi.", draft, None, False))
+            return
+        if rank is not None:
+            notice = ""
+            if action == "record":
+                plan = api.save(fields, plan)
+                notice = "Kaydedildi."
+            elif action == "recover":
+                api.resume_academy(selected, terminal)
+                result.put(("Academy teslim terminali açıldı. Yeni karar sonrası Yenile seçin.", plan, None, False))
+                return
+            elif action == "launch":
+                api.launch(selected.plan, terminal)
+                result.put(("Terminal açıldı. Karar sonrası Yenile seçin.", plan, None, False))
+                return
+            elif action in ("priority", "cancel", "retry"):
+                api.manage(selected, action, rank)
+                notice = {"priority": "Öncelik güncellendi.", "cancel": "İptal edildi.",
+                          "retry": "Hazırlandı. Çalıştır ile başlatın."}[action]
+            elif action != "list":
+                raise ValueError
+            try:
+                page = api.dashboard(*filters)
+            except Exception:
+                result.put((notice + " Liste okunamadı. İşlem bitince yenileyin.", None, None, False))
+                return
+            result.put((notice, plan, page, False))
             return
         if action == "record":
             plan = api.save(fields, plan)
@@ -298,7 +324,7 @@ def directorate_background(args):
 
 class DirectorateForm:
     def __init__(self, pane, view):
-        from mas.tasks.directorate import LOCAL, PUBLIC
+        from mas.tasks.directorate import LOCAL, PUBLIC, TEAMS, GROUPS, PRIORITIES, LIMIT
         self.view = view
         self.panel = tk.Frame(pane, bg=BG)
         self.result = queue.Queue()
@@ -323,32 +349,57 @@ class DirectorateForm:
         self.record = view.button(actions, "Planı kaydet", lambda: self.request("record"))
         self.record.pack(side="left", padx=5)
         self.record.configure(state="disabled")
-        bar = tk.Frame(self.panel, bg=BG)
-        bar.pack(fill="x", pady=6)
-        self.bar = bar
-        self.filter = ttk.Combobox(bar, values=("Tümü", "Academy", "Scout"), state="readonly", width=10)
-        self.filter.current(0)
-        self.filter.pack(side="left")
-        self.filter.bind("<<ComboboxSelected>>", lambda e: self.listing())
-        view.button(bar, "Kayıtlı planlar", self.listing).pack(side="left")
-        self.back = view.button(bar, "‹", lambda: self.listing(self.offset-50))
-        self.forward = view.button(bar, "›", lambda: self.listing(self.offset+50))
-        self.choice = ttk.Combobox(bar, state="readonly", width=31)
-        self.choice.bind("<<ComboboxSelected>>", self.choose)
-        for widget in (self.back, self.choice, self.forward):
+        self.bar = tk.Frame(self.panel, bg=BG)
+        self.bar.pack(fill="x", pady=4)
+        self.filter = ttk.Combobox(self.bar, values=TEAMS, state="readonly", width=10)
+        self.group = ttk.Combobox(self.bar, values=GROUPS, state="readonly", width=15)
+        for field in (self.filter, self.group):
+            field.current(0)
+            field.pack(side="left", padx=3)
+            field.bind("<<ComboboxSelected>>", lambda e: self.listing())
+        view.button(self.bar, "Kayıtlı planlar", self.listing).pack(side="left")
+        self.back = view.button(self.bar, "‹", lambda: self.listing(self.offset-LIMIT))
+        self.forward = view.button(self.bar, "›", lambda: self.listing(self.offset+LIMIT))
+        for widget in (self.back, self.forward):
             widget.pack(side="left", padx=2)
             widget.configure(state="disabled")
-        self.run = view.button(bar, "Çalıştır", lambda: self.request("launch"))
-        self.run.pack(side="left")
-        self.run.configure(state="disabled")
-        view.button(bar, "Yeni plan", self.reset).pack(side="right")
+        view.button(self.bar, "Yeni plan", self.reset).pack(side="right")
+        self.monitor = tk.Frame(self.panel, bg=BG)
+        cols = ("Üst görev", "Akış", "Öncelik", "Durum", "Son aşama")
+        self.table = ttk.Treeview(self.monitor, columns=cols, show="headings", height=5, selectmode="browse")
+        for col, size in zip(cols, (156, 74, 75, 120, 210)):
+            self.table.heading(col, text=col)
+            self.table.column(col, width=size, minwidth=50)
+        scroll = ttk.Scrollbar(self.monitor, command=self.table.yview)
+        self.table.configure(yscrollcommand=scroll.set)
+        row = tk.Frame(self.monitor, bg=BG)
+        row.pack(side="bottom", fill="x", pady=4)
+        scroll.pack(side="right", fill="y")
+        self.table.pack(fill="x", expand=True)
+        self.table.bind("<<TreeviewSelect>>", self.choose)
+        self.rank = ttk.Combobox(row, values=PRIORITIES, width=8, state="readonly")
+        self.rank.current(1)
+        self.rank.pack(side="left")
+        self.buttons = {}
+        for key, title in (("priority", "Önceliği kaydet"), ("cancel", "İptal et"),
+                           ("retry", "Tekrar hazırla"), ("launch", "Çalıştır"),
+                           ("recover", "Teslim onayına dön")):
+            button = view.button(row, title, lambda k=key: self.request(k))
+            button.pack(side="left", padx=2)
+            self.buttons[key] = button
+        self.lines = {}
+        self.disable()
+
+    def disable(self):
+        for button in self.buttons.values():
+            button.configure(state="disabled")
 
     def reset(self):
         if self.timer is not None:
             return
         self.plan = None
-        self.choice.set("")
-        self.run.configure(state="disabled")
+        self.disable()
+        self.monitor.pack_forget()
         self.record.configure(state="disabled")
         self.editor.pack(before=self.bar, fill="x")
         self.message = "Yeni plan için alanları doldurup önizleyin."
@@ -363,62 +414,100 @@ class DirectorateForm:
             self.request("list")
 
     def choose(self, event=None):
-        index = self.choice.current()
-        if self.timer is None and 0 <= index < len(self.plans):
-            self.plan = self.plans[index]
-            self.request("status")
+        if self.timer is not None or not self.monitor.winfo_manager():
+            return
+        self.disable()
+        keys = self.table.selection()
+        item = self.lines.get(keys[0]) if keys else None
+        if not item:
+            return
+        self.plan = item.plan
+        self.rank.set(item.priority)
+        self.buttons["priority"].configure(state="normal")
+        if item.entry.pending:
+            for key in ("cancel", "launch"):
+                self.buttons[key].configure(state="normal")
+        if item.academy_delivery_ready:
+            self.buttons["recover"].configure(state="normal")
+        if item.retry:
+            self.buttons["retry"].configure(state="normal")
+        self.message = self.summary + "\n" + item.detail()
+        if self.view.page == DIRECTORATE:
+            self.view.show(DIRECTORATE)
 
     def refresh(self):
         if self.editor.winfo_manager():
             self.preview()
-        elif self.plan:
-            self.request("status")
         else:
-            self.listing()
+            self.listing(self.offset)
 
     def request(self, action):
         if self.timer is not None:
             return
+        selected = None
+        if action in self.buttons:
+            keys = self.table.selection()
+            selected = self.lines.get(keys[0]) if keys else None
+            if not selected or selected.plan != self.plan:
+                return
+            if action == "cancel":
+                from tkinter import messagebox
+                if not messagebox.askyesno("Görevi iptal et", selected.plan.label() + "\nİptal geri alınamaz."):
+                    return
         self.action = action
-        for widget in (self.record, self.run, self.back, self.forward, self.choice, self.filter):
+        self.disable()
+        for widget in (self.record, self.back, self.forward, self.filter, self.group, self.rank):
             widget.configure(state="disabled")
         fields = tuple(field.get() for field in self.inputs)
         for field in self.inputs:
             field.configure(state="disabled")
-        filters = ((None, *self.template.cget("values"))[self.filter.current()], self.offset)
+        if action == "record":
+            self.offset = 0
+            self.filter.current(0)
+            self.group.current(0)
+        filters = (self.filter.get(), self.group.get(), self.offset)
         self.message = "Kontrol ediliyor…"
         self.view.show(DIRECTORATE)
-        directorate_background((self.result, action, fields, self.plan, filters, self.view.form.terminal))
+        args = (self.result, action, fields, self.plan, filters, self.view.form.terminal)
+        directorate_background((*args, selected, self.rank.get()))
         self.timer = self.panel.after(70, self.poll)
 
     def poll(self):
+        from mas.tasks.directorate import LIMIT
         try:
-            self.message, self.plan, page, ready = self.result.get_nowait()
+            self.message, self.plan, page, _ = self.result.get_nowait()
         except queue.Empty:
             self.timer = self.panel.after(70, self.poll)
             return
         self.timer = None
         for field in self.inputs:
             field.configure(state="readonly" if field is self.template else "normal")
-        self.filter.configure(state="readonly")
+        for widget in (self.filter, self.group, self.rank):
+            widget.configure(state="readonly")
+        self.table.delete(*self.table.get_children())
+        self.lines.clear()
         if page is not None:
-            self.plans, self.more = page
-            self.choice.configure(values=[p.label() for p in self.plans])
-            self.choice.set("")
-        self.back.configure(state="normal" if self.offset else "disabled")
-        self.forward.configure(state="normal" if self.more else "disabled")
-        if self.plans:
-            self.choice.configure(state="readonly")
-        if self.action == "preview" and self.plan:
-            self.record.configure(state="normal")
-        elif self.plan or page is not None:
+            lines, more, hidden = page
             self.editor.pack_forget()
+            self.monitor.pack(fill="x")
+            self.back.configure(state="normal" if self.offset else "disabled")
+            self.forward.configure(state="normal" if more else "disabled")
+            self.summary = f"{self.message}  Sayfa {1+self.offset//LIMIT} · {len(lines)} eşleşme"
+            if hidden:
+                self.summary += f" · {hidden} kayıt doğrulanamadı"
+            self.message = self.summary
+            for item in lines:
+                self.lines[item.plan.ident] = item
+                self.table.insert("", "end", iid=item.plan.ident, values=item.columns())
+            if self.plan and self.plan.ident in self.lines:
+                self.table.selection_set(self.plan.ident)
+                self.table.see(self.plan.ident)
+                self.choose()
             if self.action == "record":
-                self.choice.set(self.plan.label())
                 for field in (self.inputs[0], self.inputs[2], self.inputs[3]):
                     field.delete(0, "end")
-        if ready:
-            self.run.configure(state="normal")
+        elif self.action == "preview" and self.plan:
+            self.record.configure(state="normal")
         if self.view.page == DIRECTORATE:
             self.view.show(DIRECTORATE)
 

@@ -1,5 +1,5 @@
 """Deterministic plans bound to existing Academy and Scout task scopes."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Tuple
 
 from mas.artifacts import ArtifactStore
@@ -133,7 +133,7 @@ def save(fields, expected):
         record = graph._add(db, task, ())
         if record.id != plan.child:
             raise ValueError
-        db.execute("INSERT INTO department_plans VALUES(?,?,?,?,?,?,?)",
+        db.execute("INSERT INTO department_plans(id,owner,name,template,project,version,child) VALUES(?,?,?,?,?,?,?)",
                    (plan.ident, owner, plan.name, plan.template, *scope, record.id))
         if _load(db, plan.ident)[0] != plan:
             raise ValueError
@@ -176,14 +176,7 @@ def status(plan):
         current, _ = _load(db, plan.ident)
         if current != plan:
             raise ValueError
-        inspect = board.inspect if plan.template == LOCAL else scout_ui.entry
-        entry = inspect(db, root, plan.child)
-        if entry.pending and db.execute("""
-            SELECT 1 FROM execution_claims WHERE task_id=?
-            UNION ALL SELECT 1 FROM execution_events WHERE task_id=?
-            UNION ALL SELECT 1 FROM artifacts WHERE producer=? LIMIT 1
-        """, (plan.child,)*3).fetchone():
-            raise PermissionError
+        entry = _entry(db, root, plan)
     return entry
 
 
@@ -192,3 +185,183 @@ def launch(plan, terminal):
     if not entry.pending:
         raise PermissionError
     board.resume(terminal, entry)
+
+PRIORITIES = ("Düşük", "Normal", "Yüksek")
+TEAMS = ("Tümü", "Academy", "Scout", "Forge")
+GROUPS = ("Tümü", "Bekliyor", "Onay bekliyor", "Çalışıyor", "Tamamlandı", "Hata",
+          "Kesildi", "Reddedildi", "İptal edildi", "Engelli")
+LIMIT = 10
+
+
+def _clean(db, child, retries, failed=False):
+    """Only a pure first-stage failure with a complete attempt history is replayable."""
+    if db.execute("""SELECT 1 FROM execution_claims WHERE task_id=?
+        UNION ALL SELECT 1 FROM artifacts WHERE producer=?
+        UNION ALL SELECT 1 FROM operator_decisions WHERE task_id=?
+        UNION ALL SELECT 1 FROM task_edges WHERE task_id=? OR depends_on=? LIMIT 1""",
+                  (child,)*5).fetchone():
+        return False
+    rows = [tuple(row) for row in db.execute(
+        "SELECT attempt,event FROM execution_events WHERE task_id=? ORDER BY seq LIMIT 10", (child,))]
+    for n in range(1, retries + int(failed) + 1):
+        if (len(rows) < 2 or rows[0] != (n, "local_permitted")
+                or rows[1] not in ((n, "storage_error"), (n, "handler_error"))):
+            return False
+        rows = rows[2:]
+        if n <= retries:
+            if not rows or rows.pop(0) != (n, "plan_retry"):
+                return False
+    return not rows
+
+
+def _entry(db, root, plan):
+    inspect = board.inspect if plan.template == LOCAL else scout_ui.entry
+    entry = inspect(db, root, plan.child)
+    if entry.state == "Onay bekliyor":
+        # A waiting label alone is not evidence of an ApprovalGate prompt.
+        task, kind, attempt, gated = db.execute("""SELECT id,kind,retries+1,requires_approval FROM tasks
+            WHERE (project,version)=(SELECT project,version FROM tasks WHERE id=?)
+            ORDER BY rowid DESC LIMIT 1""", (plan.child,)).fetchone()
+        events = db.execute("""SELECT attempt,event FROM execution_events
+            WHERE task_id=? ORDER BY seq LIMIT 1026""", (task,)).fetchall()
+        if (not gated or kind not in ("deliver", scout_ui.RESOLVE, scout_ui.FETCH)
+                or not events or len(events) > 1025 or events[0] != (attempt, "approval_required")
+                or any(event != (attempt, "permission_denied") for event in events[1:])
+                or db.execute("SELECT 1 FROM execution_claims WHERE task_id=?", (task,)).fetchone()):
+            raise PermissionError
+        if plan.template == LOCAL and kind == "deliver":
+            from .delivery_recovery import academy_plan, idle
+            try:
+                if idle(root):
+                    academy_plan(db, root, plan, entry)
+                    entry = replace(entry, delivery_ready=True)
+            except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError, OverflowError):
+                pass  # Keep the pending row visible, with no recovery action.
+    if entry.pending:
+        retries, = db.execute("SELECT retries FROM tasks WHERE id=?", (plan.child,)).fetchone()
+        if not _clean(db, plan.child, retries):
+            raise PermissionError
+    return entry
+
+
+@dataclass(frozen=True)
+class Line:
+    plan: Plan
+    priority: str
+    entry: board.Entry
+    retry: bool
+
+    @property
+    def academy_delivery_ready(self):
+        return (self.plan.template == LOCAL and self.plan.child == self.entry.ident
+                and not self.entry.scout and self.entry.delivery_ready)
+
+    def columns(self):
+        team = "Academy" if self.plan.template == LOCAL else "Scout"
+        return (self.plan.name, team, self.priority, self.entry.state, self.entry.stages[-1][1])
+
+    def detail(self):
+        message = self.plan.label() + "\n" + self.entry.detail()
+        if self.entry.delivery_ready:
+            message += ("\nGerçek Görevler → Scout → Teslim onayına dön" if self.entry.scout else
+                        "\nYalnız yerel teslim bekliyor. Teslim onayına dön ile yeni karar verin.")
+        elif self.entry.state == "Onay bekliyor":
+            message += "\nKarar yalnızca ilgili terminalde verilir."
+        elif self.retry:
+            message += "\nYerel kayıt yeniden denenebilir. Önce belge ve disk erişimini kontrol edin."
+        elif self.entry.state in ("Hata", "Kesildi"):
+            message += "\nOtomatik tekrar yok. Kayıt ve çıktı bütünlüğünü kontrol edin."
+        return message
+
+
+def resume_academy(line, terminal):
+    if not line.academy_delivery_ready or status(line.plan) != line.entry:
+        raise PermissionError
+    terminal.delivery(line.plan.ident, academy=True)
+
+
+def dashboard(team="Tümü", state="Tümü", offset=0):
+    if team not in TEAMS or state not in GROUPS or type(offset) is not int or offset < 0:
+        raise ValueError
+    root = submission.workspace()
+    if not (root / "data/tom_core.db").exists():
+        return [], False, 0
+    items, hidden = [], 0
+    with submission.reader(root) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(department_plans)")}
+        if not columns:
+            return [], False, 0
+        # Old databases remain read-only until the first priority edit.
+        sql = """SELECT id,priority FROM department_plans WHERE owner=?
+                 AND (? IS NULL OR template=?) ORDER BY priority DESC,rowid DESC LIMIT ? OFFSET ?"""
+        if "priority" not in columns:
+            sql = sql.replace("id,priority", "id,1").replace("priority DESC,", "")
+        template = {"Academy": LOCAL, "Scout": PUBLIC}.get(team)
+        rows = db.execute(sql, (sha(submission.principal().encode()), template, template,
+                                LIMIT+1, offset)).fetchall()
+        for ident, rank in rows[:LIMIT]:
+            try:
+                plan, _ = _load(db, ident)
+                if rank not in range(3) or type(rank) is not int:
+                    raise ValueError
+                entry = _entry(db, root, plan)
+                if team == "Forge" and not any(t == team for t, _, _ in entry.stages):
+                    continue
+                if state not in ("Tümü", entry.state):
+                    continue
+                retry = False
+                if plan.template == LOCAL and entry.state == "Hata" and len(entry.stages) == 1:
+                    status_value, count = db.execute("SELECT status,retries FROM tasks WHERE id=?",
+                                                     (plan.child,)).fetchone()
+                    retry = status_value == "failed" and count < 2 and _clean(db, plan.child, count, True)
+                items.append(Line(plan, PRIORITIES[rank], entry, retry))
+            except (ValueError, KeyError, TypeError, OSError, IndexError, RecursionError, OverflowError):
+                hidden += 1
+    return items, len(rows) > LIMIT, hidden
+
+
+def manage(line, action, priority=None):
+    from .models import TaskStatus as S
+    from .recovery import exclusive
+
+    plan = line.plan
+    root = submission.workspace()
+    with submission.reader(root) as db:
+        current, params = _load(db, plan.ident)
+        if plan != current or line.entry != _entry(db, root, plan):
+            raise PermissionError
+        scope = db.execute("SELECT project,version FROM tasks WHERE id=?", (plan.child,)).fetchone()
+    if action == "retry":
+        if plan.template != LOCAL or submission.evidence(root, params["project"]).digest != params["set"]:
+            raise PermissionError
+    store = ArtifactStore(root, existing_only=True)
+    graph = TaskGraph(store, *scope)
+    with exclusive(store), store._write() as db:
+        if _load(db, plan.ident)[0] != plan:
+            raise PermissionError
+        task = graph._record(db, plan.child)
+        if action == "priority":
+            rank = PRIORITIES.index(priority)
+            if not any(row[1] == "priority" for row in db.execute("PRAGMA table_info(department_plans)")):
+                db.execute("""ALTER TABLE department_plans ADD COLUMN priority INTEGER
+                              NOT NULL DEFAULT 1 CHECK(priority BETWEEN 0 AND 2)""")
+            changed = db.execute("UPDATE department_plans SET priority=? WHERE id=? AND priority=?",
+                                 (rank, plan.ident, PRIORITIES.index(line.priority)))
+            if changed.rowcount != 1:
+                raise PermissionError
+            return
+        if (db.execute("SELECT 1 FROM operator_decisions WHERE project=? AND version=?", scope).fetchone()
+                or task.inputs or task.dependencies or task.output_id is not None or
+                db.execute("SELECT count(*) FROM tasks WHERE project=? AND version=?", scope).fetchone()[0] != 1):
+            raise PermissionError
+        if action == "cancel" and line.entry.pending and task.status == S.PENDING:
+            target = S.CANCELLED
+        elif (action == "retry" and line.retry and task.status == S.FAILED
+              and not task.requires_approval and task.kind == submission.KIND):
+            target = S.PENDING
+        else:
+            raise PermissionError
+        if not _clean(db, task.id, task.retries, action == "retry"):
+            raise PermissionError
+        graph._transition(db, task.id, target)
+        graph._event(db, task, "plan_retry" if action == "retry" else "plan_cancelled")

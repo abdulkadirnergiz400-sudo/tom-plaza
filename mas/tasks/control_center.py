@@ -60,6 +60,19 @@ def read(path, digest, *, limit=65536):
 
 
 def artifact(db, root, producer, kind, scope=SCOPE):
+    return _checked_artifact(db, root, producer, kind, scope, "verified")
+
+
+def pending_summary(db, root, producer, scope):
+    """Check Academy draft bytes without exposing them to the viewer or delivery."""
+    if not scope[0].startswith("gui-"):
+        raise ValueError
+    item, digest, inputs, _ = _checked_artifact(
+        db, root, producer, "summary_draft", scope, "draft")
+    return item, digest, inputs
+
+
+def _checked_artifact(db, root, producer, kind, scope, status):
     scout = scope[0].startswith("scout-ui-")
     if scout:
         stage = {**PRODUCERS, "search_results": "scout.resolve",
@@ -74,8 +87,8 @@ def artifact(db, root, producer, kind, scope=SCOPE):
         JOIN task_artifacts ta ON ta.id=a.id AND ta.project=t.project
         JOIN artifact_blobs b ON b.digest=a.digest AND b.available=1
         WHERE t.project=? AND t.version=? AND t.id=? AND a.kind=? AND t.kind=?
-          AND t.status='succeeded' AND a.status='verified' LIMIT 2
-    """, (*scope, producer, kind, stage))
+          AND t.status='succeeded' AND a.status=? LIMIT 2
+    """, (*scope, producer, kind, stage, status))
     ident, digest, inputs = item
     if not re.fullmatch("[0-9a-f]{64}", digest) or not re.fullmatch("[0-9a-f]{32}", ident):
         raise ValueError
