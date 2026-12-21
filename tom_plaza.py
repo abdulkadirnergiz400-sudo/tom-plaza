@@ -283,6 +283,10 @@ def directorate_worker(result, action, fields, plan, filters, terminal, selected
                 api.resume_academy(selected, terminal)
                 result.put(("Academy teslim terminali açıldı. Yeni karar sonrası Yenile seçin.", plan, None, False))
                 return
+            elif action == "launch" and selected.entry.product:
+                entry = api.launch(selected.plan, terminal)
+                notice = "Yerel taslak hazır." if entry.state == "Tamamlandı" else entry.state
+                filters = (filters[0], "Tümü", filters[2])
             elif action == "launch":
                 api.launch(selected.plan, terminal)
                 result.put(("Terminal açıldı. Karar sonrası Yenile seçin.", plan, None, False))
@@ -303,6 +307,10 @@ def directorate_worker(result, action, fields, plan, filters, terminal, selected
         if action == "record":
             plan = api.save(fields, plan)
         elif action == "launch":
+            if plan.template == api.products.TEAM:
+                entry = api.launch(plan, terminal)
+                result.put((entry.detail(), plan, None, False))
+                return
             api.launch(plan, terminal)
             result.put(("Terminal açıldı. Kararı terminalde verin, ardından Yenile seçin.", plan, None, False))
             return
@@ -328,6 +336,7 @@ def directorate_background(args):
 
 class DirectorateForm:
     def __init__(self, pane, view):
+        from mas.tasks import products
         from mas.tasks.directorate import LOCAL, PUBLIC, CROSS, TEAMS, GROUPS, PRIORITIES, LIMIT
         self.view = view
         self.panel = tk.Frame(pane, bg=BG)
@@ -341,21 +350,29 @@ class DirectorateForm:
         self.editor = tk.Frame(self.panel, bg=BG)
         self.editor.pack(fill="x")
         self.editor.columnconfigure(1, weight=1)
-        self.template = ttk.Combobox(self.editor, values=(LOCAL, PUBLIC, CROSS), state="readonly")
+        self.template = ttk.Combobox(self.editor, values=(LOCAL, PUBLIC, CROSS, products.TEAM), state="readonly")
         self.template.current(0)
         self.inputs = (tk.Entry(self.editor), self.template, tk.Entry(self.editor), tk.Entry(self.editor))
+        self.labels = []
         for i, (title, field) in enumerate(zip(("Üst görev adı", "Şablon", "Proje / URL", "Amaç"), self.inputs)):
-            view.label(self.editor, title, 10, MUTED).grid(row=i, column=0, sticky="w", padx=6)
+            self.labels.append(view.label(self.editor, title, 10, MUTED))
+            self.labels[-1].grid(row=i, column=0, sticky="w", padx=6)
             field.grid(row=i, column=1, sticky="ew", pady=3)
         actions = tk.Frame(self.editor, bg=BG)
-        actions.grid(row=4, columnspan=2, sticky="w")
-        view.button(actions, "Planı önizle", self.preview).pack(side="left")
+        actions.grid(row=5, columnspan=2, sticky="w")
+        self.idea_label = view.label(self.editor, "Seçilen fikir", 10, MUTED)
+        self.idea = ttk.Combobox(self.editor, values=products.CHOICES, state="readonly")
+        self.idea.current(0)
+        self.idea.bind("<<ComboboxSelected>>", lambda event: self.preview())
+        self.template.bind("<<ComboboxSelected>>", self.switch_template)
+        self.preview_button = view.button(actions, "Planı önizle", self.preview)
+        self.preview_button.pack(side="left")
         self.record = view.button(actions, "Planı kaydet", lambda: self.request("record"))
         self.record.pack(side="left", padx=5)
         self.record.configure(state="disabled")
         self.bar = tk.Frame(self.panel, bg=BG)
         self.bar.pack(fill="x", pady=4)
-        self.filter = ttk.Combobox(self.bar, values=TEAMS, state="readonly", width=10)
+        self.filter = ttk.Combobox(self.bar, values=TEAMS, state="readonly", width=15)
         self.group = ttk.Combobox(self.bar, values=GROUPS, state="readonly", width=15)
         for field in (self.filter, self.group):
             field.current(0)
@@ -393,6 +410,27 @@ class DirectorateForm:
             self.buttons[key] = button
         self.lines = {}
         self.disable()
+
+    def switch_template(self, event=None):
+        from mas.tasks.products import TEAM
+        product = self.template.get() == TEAM
+        self.plan = None
+        self.record.configure(state="disabled")
+        self.labels[2].configure(text="Kategori" if product else "Proje / URL")
+        self.labels[3].configure(text="Hedef kitle" if product else "Amaç")
+        for field in self.inputs[2:]:
+            field.delete(0, "end")
+        self.preview_button.configure(text="Fikirleri göster" if product else "Planı önizle")
+        self.idea_label.grid_remove()
+        self.idea.grid_remove()
+        if product:
+            self.idea_label.grid(row=4, column=0, sticky="w", padx=6)
+            self.idea.grid(row=4, column=1, sticky="ew", pady=3)
+            self.message = ("Kategori ve hedef kitleyi girin. Fikirleri göster ile üç öneriyi inceleyin.\n"
+                            "Bir fikir seçin, planı kaydedin ve Çalıştır ile yerel taslağı oluşturun.")
+        else:
+            self.message = "Kaynağı ve amacı girip planı önizleyin."
+        self.view.show(DIRECTORATE)
 
     def disable(self):
         for button in self.buttons.values():
@@ -464,12 +502,18 @@ class DirectorateForm:
         self.disable()
         for widget in (self.record, self.back, self.forward, self.filter, self.group, self.rank):
             widget.configure(state="disabled")
+        from mas.tasks.products import TEAM
         fields = tuple(field.get() for field in self.inputs)
+        if fields[1] == TEAM:
+            fields += (self.idea.get(),)
+        self.idea.configure(state="disabled")
+        if action == "launch" and selected.entry.product:
+            self.group.current(0)
         for field in self.inputs:
             field.configure(state="disabled")
         if action == "record":
             self.offset = 0
-            self.filter.current(0)
+            self.filter.set(TEAM if fields[1] == TEAM else "Tümü")
             self.group.current(0)
         filters = (self.filter.get(), self.group.get(), self.offset)
         self.message = "Kontrol ediliyor…"
@@ -488,7 +532,7 @@ class DirectorateForm:
         self.timer = None
         for field in self.inputs:
             field.configure(state="readonly" if field is self.template else "normal")
-        for widget in (self.filter, self.group, self.rank):
+        for widget in (self.filter, self.group, self.rank, self.idea):
             widget.configure(state="readonly")
         self.table.delete(*self.table.get_children())
         self.lines.clear()
@@ -577,7 +621,7 @@ class TaskBoard:
     def continue_task(self):
         selected = self.table.selection()
         row = self.entries.get(selected[0]) if selected else None
-        if row and (row.pending or row.network_task):
+        if row and not row.product and (row.pending or row.network_task):
             self.request(selected=row)
 
     def request(self, offset=None, selected=None, delivery=False):
@@ -632,7 +676,7 @@ class TaskBoard:
         if getattr(self, "network_mode", False) != bool(row.network_task):
             self.network_mode = bool(row.network_task)
             self.resume.configure(text="Ağ onayına dön" if self.network_mode else "Terminalde devam et")
-        self.resume.configure(state="normal" if row.pending or row.network_task else "disabled")
+        self.resume.configure(state="normal" if not row.product and (row.pending or row.network_task) else "disabled")
         if hasattr(self, "delivery"):
             self.delivery.configure(state="normal" if row.scout and row.delivery_ready else "disabled")
         if self.view.page == BOARD:

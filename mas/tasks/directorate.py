@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 from typing import Tuple
 
 from mas.artifacts import ArtifactStore
-from . import board, github_source, scout_ui, submission
+from . import board, products, github_source, scout_ui, submission
 from .graph import TaskGraph
 from .models import Task
 from .public_academy import TEMPLATE as CROSS, coordinated
@@ -19,6 +19,7 @@ class Capability:
 
 
 CAPABILITIES = (
+    Capability("products", products.TEAM, True, "Çevrimdışı fikirler ve MVP taslağı"),
     Capability("academy", "Academy", True, "Yerel veya Forge sonrası public belgeleri inceler"),
     Capability("scout", "Scout", True, "Yalnız onaydan sonra public GitHub GET"),
     Capability("forge", "Forge", True, "Statik tarama; bağımsız yürütücü değil"),
@@ -52,6 +53,10 @@ def preview(template: str, source: str) -> Preview:
             Step("Academy", "Dizinleme, rapor ve doğrulama", "Yerel çıktı"),
             Step("Teslim", "Raporu kaydet", "Terminalde ayrı kullanıcı onayı"),
         )
+    elif template == products.TEAM:
+        products.field(source)
+        steps = (Step(products.TEAM, "Fikirler ve ürün taslağı", "Çevrimdışı"),
+                 Step(products.TEAM, "Taslak doğrulama", "Yayın veya satış yok"))
     elif template in (PUBLIC, CROSS):
         github_source.repository(source)
         steps = (
@@ -80,35 +85,39 @@ class Plan:
     ident: str
 
     def label(self):
-        team = CROSS if self.template == CROSS else "Academy" if self.template == LOCAL else "Scout"
+        team = self.template if self.template in (CROSS, products.TEAM) else "Academy" if self.template == LOCAL else "Scout"
         return f"{self.name} · {team} · {self.ident[:12]}"
 
 
 def _bind(name, template, scope, child):
     owner = submission.project_key(name)
-    if template not in (LOCAL, PUBLIC, CROSS) or coordinated(scope) != (template == CROSS) or not submission.HEX.fullmatch(child):
+    if template not in (LOCAL, PUBLIC, CROSS, products.TEAM) or coordinated(scope) != (template == CROSS) or not submission.HEX.fullmatch(child):
         raise ValueError
     return Plan(name, template, child, sha(pack(["directorate-v1", owner, template, scope, child])))
 
 
-def _prepare(name, template, source, goal):
+def _prepare(name, template, source, goal, choice=None):
     preview(template, source)
     if not goal.strip():
         raise ValueError
-    if template == LOCAL:
+    if template == products.TEAM:
+        scope, task = products.definition(name, source, goal, choice)
+    elif template == LOCAL:
         digest = submission.evidence(submission.workspace(), source).digest
         scope, params = submission.intent(source, goal, digest)
         task = Task(submission.KIND, params=params)
     else:
         scope, params = scout_ui.plan(source, goal, cross=template == CROSS)
         task = Task(scout_ui.RESOLVE, params=params, requires_approval=True, max_retries=0)
-    child = sha(pack([*scope, task.kind, params, [], [], task.requires_approval, task.max_retries]))
+    child = sha(pack([*scope, task.kind, task.params, [], [], task.requires_approval, task.max_retries]))
     return _bind(name, template, scope, child), scope, task
 
 
 def propose(fields):
     plan, _, _ = _prepare(*fields)
     steps = preview(plan.template, fields[2]).steps
+    if plan.template == products.TEAM:
+        return plan, plan.label() + " · " + fields[4] + "\n" + products.ideas(fields[2], fields[3])
     return plan, "\n".join([plan.label(), *(
         f"{i}. {step.department} · {step.action} — {step.permission}"
         for i, step in enumerate(steps, 1))])
@@ -153,7 +162,11 @@ def _load(db, ident):
                       (ident, sha(submission.principal().encode())))
     name, template, project, version, child = row
     reader = submission.stored if template == LOCAL else scout_ui.stored
+    if template == products.TEAM:
+        reader = products.stored
     scope, params = reader(db, child)
+    if template == products.TEAM and params["name"] != name:
+        raise ValueError
     plan = _bind(name, template, scope, child)
     if scope != (project, version) or plan.ident != ident:
         raise ValueError
@@ -188,10 +201,12 @@ def launch(plan, terminal):
     entry = status(plan)
     if not entry.pending:
         raise PermissionError
+    if plan.template == products.TEAM:
+        return products.run(plan)
     board.resume(terminal, entry)
 
 PRIORITIES = ("Düşük", "Normal", "Yüksek")
-TEAMS = ("Tümü", "Academy", "Scout", "Forge", "Çoklu")
+TEAMS = ("Tümü", "Academy", "Scout", "Forge", "Çoklu", products.TEAM)
 GROUPS = ("Tümü", "Bekliyor", "Onay bekliyor", "Çalışıyor", "Tamamlandı", "Hata",
           "Kesildi", "Reddedildi", "İptal edildi", "Engelli")
 LIMIT = 10
@@ -219,6 +234,8 @@ def _clean(db, child, retries, failed=False):
 
 
 def _entry(db, root, plan):
+    if plan.template == products.TEAM:
+        return products.entry(db, root, plan.child)
     inspect = board.inspect if plan.template == LOCAL else scout_ui.entry
     entry = inspect(db, root, plan.child)
     # Scout maps malformed evidence to a generic error. Never list an
@@ -268,7 +285,7 @@ class Line:
                 and not self.entry.scout and self.entry.delivery_ready)
 
     def columns(self):
-        team = {LOCAL: "Academy", PUBLIC: "Scout", CROSS: "Çoklu"}[self.plan.template]
+        team = {LOCAL: "Academy", PUBLIC: "Scout", CROSS: "Çoklu", products.TEAM: products.TEAM}[self.plan.template]
         return (self.plan.name, team, self.priority, self.entry.state, self.entry.stages[-1][1])
 
     def detail(self):
@@ -319,8 +336,9 @@ def dashboard(team="Tümü", state="Tümü", offset=0):
                  AND (? IS NULL OR template IN (?,?)) ORDER BY priority DESC,rowid DESC LIMIT ? OFFSET ?"""
         if "priority" not in columns:
             sql = sql.replace("id,priority", "id,1").replace("priority DESC,", "")
-        template = {"Academy": LOCAL, "Scout": PUBLIC, "Çoklu": CROSS}.get(team)
-        rows = db.execute(sql, (sha(submission.principal().encode()), template, template, CROSS,
+        template = {"Academy": LOCAL, "Scout": PUBLIC, "Çoklu": CROSS, products.TEAM: products.TEAM}.get(team)
+        rows = db.execute(sql, (sha(submission.principal().encode()), template, template,
+                                template if team == products.TEAM else CROSS,
                                 LIMIT+1, offset)).fetchall()
         for ident, rank in rows[:LIMIT]:
             try:
