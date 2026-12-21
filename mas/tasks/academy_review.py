@@ -245,7 +245,7 @@ def assess(workspace, project, *, url=None, gate=None, ollama_model=None, submis
         evidence = bridge.evidence(workspace, project)
         if bridge.intent(project, params["goal"], evidence.digest) != (bound, params):
             raise ValueError
-        gate = ApprovalGate({(*bound, "deliver"): {principal()}})
+        gate = ApprovalGate({(*bound, "deliver"): {principal()}}, retry_input=True)
     if url is not None:
         return github_review(url, workspace, gate=gate, ollama_model=ollama_model, academy=evidence)
     store = ArtifactStore(workspace, max_artifact_bytes=4_000_000, max_read_bytes=6_000_000)
@@ -266,9 +266,9 @@ def main():
                 raise ValueError
             state, _ = run(sys.argv[2])
         except (Exception, KeyboardInterrupt):
-            raise SystemExit("İnceleme durdu. Kayıt ve belgeleri kontrol edin.") from None
-        print(state.value)
-        raise SystemExit(0 if state == TaskStatus.SUCCEEDED else 1)
+            state = None
+        from .approval import finish_terminal
+        finish_terminal(state)
     parser = argparse.ArgumentParser(description="Academy + Scout + Forge")
     parser.add_argument("workspace")
     parser.add_argument("project")

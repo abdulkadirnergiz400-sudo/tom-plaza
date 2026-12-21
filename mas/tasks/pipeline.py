@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from mas.artifacts import ArtifactStore, ArtifactStatus as A, IntegrityError
 from mas.artifacts.store import _check_path
+from . import public_academy
 from .approval import ApprovalGate, display_notice, principal
 from .executor import Handler, Result, TaskExecutor
 from .graph import TaskGraph
@@ -53,10 +54,31 @@ def review(source, workspace, *, gate=None, ollama_model=None):
     return _review(graph, workspace, gate, snapshot, identity, digest, ollama_model=ollama_model)
 
 
-def _network(graph, spec, kind, function, gate, parents=()):
-    task = graph.add_task(spec, parents)
-    handler = Handler(function, kind, pure=False)
-    TaskExecutor(graph, {spec.kind: handler}, gate).run(only=task.id)
+def _network(graph, spec, kind, function, gate, parents=(), *, wait=None):
+    task = graph.get(wait.task) if wait else graph.add_task(spec, parents)
+
+    def gated(data, params):
+        if public_academy.coordinated(graph.scope):
+            from .scout_ui import check_running
+            inputs = [graph.store.get(key) for key in spec.inputs]
+            check_running(graph.store.db.parent.parent, graph.scope,
+                          parents[0] if parents else task.id, task.id, inputs)
+        return function(data, params)
+
+    handler = Handler(gated, kind, pure=False)
+    executor = TaskExecutor(graph, {spec.kind: handler}, gate)
+    if wait:
+        from .scout_ui import network_review
+
+        def recheck():
+            if (task.params != spec.params or tuple(spec.inputs) != task.inputs
+                    or network_review(graph.store.db.parent.parent, task.id) != wait):
+                raise PermissionError
+
+        executor.resume_approval(task.id, spec.kind, recheck,
+                                 lambda: display_notice("Yalnız bekleyen ağ izni için yeni karar isteniyor."))
+    else:
+        executor.run(only=task.id)
     state = graph.get(task.id)
     if state.status != S.SUCCEEDED:
         return state.status, None
@@ -68,25 +90,35 @@ def _network(graph, spec, kind, function, gate, parents=()):
     return state.status, item
 
 
-def github_review(url, workspace, *, gate=None, ollama_model=None, academy=None, registered=None):
+def github_review(url, workspace, *, gate=None, ollama_model=None, academy=None, registered=None,
+                  network_wait=None):
     from .github_source import fetch, intent, inventory, repository, resolve
     repository(url)
     workspace = local(workspace)
+    if network_wait is not None and registered is None:
+        raise PermissionError
     if registered is not None:
-        from .scout_ui import pending
+        from .scout_ui import pending, network_review
         from .submission import workspace as trusted_root
         if (workspace != trusted_root() or academy is not None or ollama_model is not None
                 or gate is not None):
             raise PermissionError
-        scope, params = pending(workspace, registered)
+        if network_wait is None:
+            scope, params = pending(workspace, registered)
+        else:
+            if (registered != network_wait.ident
+                    or network_review(workspace, network_wait.task) != network_wait):
+                raise PermissionError
+            scope, params = network_wait.scope, network_wait.params
         if params["url"] != url:
             raise ValueError
         gate = ApprovalGate({(*scope, kind): {principal()}
-                             for kind in ("scout.resolve", "scout.fetch", "deliver")})
+                             for kind in ("scout.resolve", "scout.fetch", "deliver")}, retry_input=True)
     else:
         scope = academy.scope if academy else ("github-" + sha(url.encode()), "github-v1")
         params = intent("scout.resolve", url, "DEFAULT_REF_ONLY", uuid4().hex)
-    store = ArtifactStore(workspace, max_artifact_bytes=4_000_000, max_read_bytes=6_000_000)
+    store = ArtifactStore(workspace, max_artifact_bytes=4_000_000, max_read_bytes=6_000_000,
+                          existing_only=network_wait is not None)
     graph = TaskGraph(store, *scope)
     spec = Task("scout.resolve", params=params, requires_approval=True, max_retries=0)
     resolved_here = False
@@ -98,13 +130,21 @@ def github_review(url, workspace, *, gate=None, ollama_model=None, academy=None,
         resolved_here = True
         return Result(pack(resolve(url)))
 
-    if registered is not None and graph.get(registered).status != S.PENDING:
-        raise PermissionError
-    status, search = _network(graph, spec, "search_results", metadata, gate)
-    if search is None:
-        return status, None
-    if registered is not None and (not resolved_here or search.producer_task_id != registered):
-        raise PermissionError
+    fetch_wait = network_wait if network_wait and network_wait.kind == "scout.fetch" else None
+    if fetch_wait:
+        # Never resolve HEAD again after the operator has approved metadata.
+        search = store.get(graph.get(registered).output_id)
+        if (search.status != A.VERIFIED or search.producer_task_id != registered
+                or store.read(search.id) != fetch_wait.pin):
+            raise PermissionError
+    else:
+        if registered is not None and not network_wait and graph.get(registered).status != S.PENDING:
+            raise PermissionError
+        status, search = _network(graph, spec, "search_results", metadata, gate, wait=network_wait)
+        if search is None:
+            return status, None
+        if registered is not None and (not resolved_here or search.producer_task_id != registered):
+            raise PermissionError
     pin = json.loads(store.read(search.id))
     params = intent("scout.fetch", url, pin["commit"], "pinned")
     # Recheck HEAD each invocation. Reuse the original provenance for the
@@ -113,9 +153,12 @@ def github_review(url, workspace, *, gate=None, ollama_model=None, academy=None,
         previous = db.execute("""SELECT id FROM tasks WHERE project=? AND version=?
             AND kind='scout.fetch' AND params_hash=? ORDER BY rowid LIMIT 1""",
                               (*graph.scope, sha(pack(params)))).fetchone()
-    if previous and registered is not None:
+    if fetch_wait:
+        if not previous or previous[0] != fetch_wait.task:
+            raise PermissionError
+    elif previous and registered is not None:
         raise PermissionError
-    if previous:
+    elif previous:
         original = graph.get(previous[0])
         search = store.get(original.inputs[0])
         old = json.loads(store.read(search.id))
@@ -125,7 +168,7 @@ def github_review(url, workspace, *, gate=None, ollama_model=None, academy=None,
     spec = Task("scout.fetch", (search.id,), params, requires_approval=True, max_retries=0)
     status, snap = _network(graph, spec, "repo_snapshot",
                             lambda data, _: Result(fetch(json.loads(data[0]))), gate,
-                            (search.producer_task_id,))
+                            (search.producer_task_id,), wait=fetch_wait)
     if snap is None:
         return status, None
     snapshot = store.read(snap.id)
@@ -143,22 +186,42 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
         digest = sha(pack([graph.scope, digest, academy.digest]))
     target = workspace / "deliveries" / digest
     records = []
+    cross = public_academy.coordinated(graph.scope)
+    captured = []
+    if cross:
+        if not remote or academy is not None or ollama_model is not None:
+            raise PermissionError
+        captured.extend(remote)
+
+    def guard(task_id):
+        if cross:
+            from .scout_ui import check_running
+            check_running(workspace, graph.scope, remote[0].producer_task_id, task_id, captured)
 
     def stage(name, kind, parents, function, expected, *, draft=False, params=None):
         spec = Task(name, tuple(a.id for a in parents), params or {})
         task = graph.add_task(spec, [a.producer_task_id for a in parents])
-        handler = Handler(function, kind, pure=True)
+
+        def checked(data, actual):
+            guard(task.id)
+            return function(data, actual)
+
+        handler = Handler(checked, kind, pure=True)
         TaskExecutor(graph, {name: handler}).run(only=task.id)
         done = graph.get(task.id)
         if done.status != S.SUCCEEDED:
             raise RuntimeError(f"{name}: {done.status.value}")
         item = store.get(done.output_id)
+        if callable(expected):
+            expected = expected()
         if (item.kind != kind or item.inputs != spec.inputs or item.producer_task_id != task.id
                 or item.content_hash != sha(expected) or item.status == A.REJECTED):
             raise IntegrityError("Unexpected stage output")
         if not draft and item.status == A.DRAFT:
             item = store.decide(item.id, A.VERIFIED)
         records.append(item.id)
+        if cross:
+            captured.append(item)
         return item
 
     if remote:
@@ -182,14 +245,27 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
         security = inspect(snapshot)
         scan = stage("forge.scan", "security_report", (snap,),
                      lambda data, _: Result(inspect(data[0])), security)
-        documents = index(snapshot)
-        docs = stage("docs.index", "indexed_text", (snap, scan),
-                     lambda data, _: Result(index(data[0])), documents)
+        if cross:
+            if public_academy.blocked(snapshot, security):
+                display_notice("Forge riskli kalıp buldu. Academy aktarımı ve teslim engellendi.")
+                return S.BLOCKED, None
+            # Extract only after the graph admits both verified inputs.
+            docs = stage(public_academy.KIND, "indexed_text", (snap, scan),
+                         lambda data, _: Result(public_academy.extract(*data)),
+                         lambda: public_academy.extract(snapshot, security))
+            documents = store.read(docs.id)
+            render_core = public_academy.report
+        else:
+            documents = index(snapshot)
+            docs = stage("docs.index", "indexed_text", (snap, scan),
+                         lambda data, _: Result(index(data[0])), documents)
+            render_core = render
         sources = (search, scan, docs)
-        render_core = render
 
         def rebuild():
-            return render(identity, inspect(snapshot), index(snapshot))
+            checked = inspect(snapshot)
+            evidence = public_academy.extract(snapshot, checked) if cross else index(snapshot)
+            return render_core(identity, checked, evidence)
 
     report = render_core(identity, security, documents)
     summary = stage("review.summary", "summary_draft", sources,
@@ -208,6 +284,8 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
         raise IntegrityError("Report not verified")
     delivery_inputs = [summary, validation]
     provenance = {}
+    if cross:
+        provenance["academy"] = json.loads(documents)["academy"]
     if academy:
         provenance["academy"] = json.loads(documents)
         provenance["forge"] = json.loads(security)
@@ -281,7 +359,11 @@ def _review(graph, workspace, gate, snapshot, identity, digest, remote=None, *, 
                      "report_path": (target / "rapor.md").relative_to(workspace).as_posix(),
                      "report_sha256": sha(report)})
 
+    if cross and len(manifest) > 65536:
+        raise IntegrityError("Public manifest limit")
+
     def deliver(data, _):
+        guard(delivery.id)
         if data != (report, *(store.read(i.id) for i in delivery_inputs[1:])):
             raise IntegrityError("Delivery input mismatch")
         _publish_directory(target, data[0], manifest)

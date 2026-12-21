@@ -1,4 +1,4 @@
-# Genel Müdürlük 2.0 — Sprint 14
+# Genel Müdürlük 3.0 — Sprint 15
 
 ## Windows kullanıcı testi
 
@@ -7,12 +7,29 @@ Görevin çalışacağı TOM PLAZA klasöründe PowerShell açın. Yerel değiş
 ```powershell
 git status --short
 git fetch origin
-git switch sprint-14-multi-task-orchestration
+git switch sprint-15-cross-department-workflows
 git pull --ff-only
 .\tom-control.cmd
 ```
 
 Git güncellemesi bağlantı gerektirir. Uygulamayı daha sonra doğrudan `tom-control.cmd` ile açabilirsiniz.
+
+### Scout → Forge → Academy kabul testi
+
+1. **Genel Müdürlük → Yeni plan** ekranında ad olarak **Public belge kontrolü 15**, şablon olarak **Scout → Forge → Academy**, kaynak olarak `https://github.com/octocat/Hello-World`, amaç olarak **Sprint 15 belge beyanlarını ve kaynak izlerini incele** girin. Yalnız herkese açık ve küçük bir depo kullanın.
+2. **Planı önizle**, ardından **Planı kaydet** seçin. Bu iki adım ağ erişimi başlatmaz. **Kayıtlı planlar → Çoklu** filtresi altında görev beklemeli. **Academy** ve **Scout** filtreleri de bu planı içerir. **Forge** filtresinde yalnız kaydedilmiş taramalar görünür.
+3. Seçili satırda **Çalıştır** ile ayrı terminal açın. URL ve ilk isteği kontrol edin. Uygun bulduğunuz her izin için sadece o anda gösterilen kodla `APPROVE <kod>` girin. İlk izin public depo bilgisi, ikincisi sabit commit dosyaları içindir. Ret için `REJECT <kod>` kullanılır. İzin gelmeden ağ isteği yapılmaz.
+4. **Yenile** ile gerçek aşamaları ve henüz başlamayan adımları izleyin. Forge riskli kalıp bulursa **Engelli** görünmeli. Academy ve teslim çalışmamalı. Kaynak kodu çalıştırılmaz. Statik tarama güvenlik garantisi vermez.
+5. Tarama engeli yoksa Academy public belge dizini, rapor taslağı ve doğrulama adımlarını kontrol edin. Yerel teslim için üçüncü terminal kararını verin. Pano yenilendiğinde **Tamamlandı**, **Doğrulandı**, commit, rapor ve manifest özetlerini karşılaştırın. Yerel `rapor.md` dosyasındaki Academy bölümünü kontrol edin. Örnek depoda eşleşen beyan bulunmaması geçerli bir sonuçtur.
+6. Ayrı bir deneme planında farklı ad ve amaç kullanın. Son teslim sorusunda terminal kapanırsa **Gerçek Görevler → Scout → Teslim onayına dön** yolunu kullanın. Uygunluk doğrulanırsa yalnız yerel teslim için yeni karar istenir. Ağ adımlarını yinelemeyin.
+
+### Bilgi aktarım sınırı
+
+Yeni şablonun proje ve sürüm kapsamı ayrı tutulur. Aynı adres ve amaçla oluşturulmuş standart Scout isteği bu plana bağlanmaz. Zincir yalnız ilgili kullanıcının aynı planındaki doğrulanmış çıktıları kabul eder. Forge taramasının dosya özetleri Scout anlık görüntüsüyle eşleşmelidir. Eksik kanıt, yanlış bağlantı ve tutarsız karar ilerlemeyi engeller. Taslak yalnız doğrulama girdisidir.
+
+Academy kişisel inbox klasörüne erişmez. Belge beyanları yalnız kökteki README.md, README.txt, README ve docs/hardware.md dosyalarından sabit ifadelerle çıkarılır. LICENSE ve LICENSE.md mevcut lisans denetimine girer. Serbest metin talimatları yürütülmez. Örnek tanınan satırlar `Yetenek: PDF okuma`, `Risk: Veri kaybı` ve `Lisans: MIT` biçimindedir. Kaynak satırı ve belge özetleri kanıt sağlar. Eşleşme işlev testi veya dağıtım izni değildir. Yerel Academy ve standart Scout kurtarmaları aşağıdaki gibi kullanılmaya devam eder.
+
+## Tek akışlı planlar
 
 **Genel Müdürlük** menüsünde üst görev adı, şablon, kaynak ve amaç girin. Ad olarak hassas veri içermeyen, benzersiz, 1–48 karakterlik kısa bir başlık kullanın. Amaç serbest metin talimatlarını yürütmez. Aynı kaynak ve amaç kaydına ikinci üst görev eklenmez.
 
@@ -80,3 +97,11 @@ Bu işlem yalnızca Genel Müdürlük üzerinden kaydedilmiş bir Academy planı
 Mevcut belge kümesinin özeti, doğrulanmış beş çıktı, görev ilişkileri ve karar geçmişi kontrol edilir. Önceki aşamalar çalıştırılmaz. İlk aşamalarda yeniden deneme geçmişi, eksik veya değişmiş kaynak, önceki karar, etkin yürütücü, açık işlem kaydı, mevcut hedef veya yarım kalmış geçici teslim dizini varsa kurtarma engellenir. Başka bir oturum açıksa işlemin bitmesini bekleyip yenileyin.
 
 Terminalin kapanması veya hatalı kod kabul anlamına gelmez. Karar kaydedildikten sonra kesinti yaşanırsa otomatik yeniden teslim yoktur. Belirsiz durumlarda görev kimliği ve hata mesajıyla inceleme isteyin. Dosyaları veya veritabanını elle değiştirmeyin. Onay kodunu paylaşmayın.
+
+## Scout ve çoklu planlarda kesilen ağ onayı
+
+Terminal bir karar kaydetmeden kapanırsa **Yenile** ile aynı planı seçin. **Ağ onayına dön** yalnızca bekleyen izin, kullanıcı, plan, görev zinciri ve önceki kanıtlar doğrulanırsa kullanılabilir. Açık yürütücü, işlem kaydı, bekleyen adımda karar veya çıktı varsa tekrar başlatmayın. Belirsiz işlemlerde kayıtları inceleyin.
+
+1. **Ağ onayına dön** ile terminal açın. İlk izin depo bilgileri, ikinci izin sabit commit içeriği içindir. İkincide önceki depo sorgusu tekrarlanmaz.
+2. Hedefi kontrol edin. Kabul için `APPROVE`, ret için `REJECT` yazın, tek boşluk bırakıp o an gösterilen sekiz karakteri girin. Enter'a basın. Kodu paylaşmayın. Hatalı girişlerde en fazla iki ek deneme yapılabilir. Her denemede kod değişir. Ret kesin karardır.
+3. Sonraki izinler ayrı ayrı sorulur. Teslim için ayrıca karar verin. Sonuç mesajını bekleyin, Enter ile çıkın ve panoyu yenileyin. Yeni plan oluşturmayın.

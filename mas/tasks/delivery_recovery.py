@@ -152,7 +152,7 @@ def review(root, ident):
         return scout_ui._stages(db, root, ident, scope, params, LABELS, recovery=True)
 
 
-def run(ident, *, academy=False):
+def run(ident, *, academy=False, retry_input=False):
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise PermissionError
     root = sub.workspace()
@@ -162,7 +162,7 @@ def run(ident, *, academy=False):
     plan = inspect(root, ident)
     store = ArtifactStore(root, existing_only=True, max_artifact_bytes=4_000_000, max_read_bytes=6_000_000)
     graph = TaskGraph(store, *plan.scope)
-    gate = ApprovalGate({(*plan.scope, "deliver"): {operator}})
+    gate = ApprovalGate({(*plan.scope, "deliver"): {operator}}, retry_input=retry_input)
 
     def recheck():
         if principal() != operator or inspect(root, ident) != plan:
@@ -204,17 +204,8 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) != 3 or sys.argv[1] not in ("--delivery", "--academy-delivery"):
             raise ValueError
-        status = run(sys.argv[2], academy=sys.argv[1] == "--academy-delivery")
+        status = run(sys.argv[2], academy=sys.argv[1] == "--academy-delivery", retry_input=True)
     except (Exception, KeyboardInterrupt):
         status = None
-    print({
-        TaskStatus.SUCCEEDED: "Teslim tamamlandı. Rapor ve manifest doğrulandı.",
-        TaskStatus.CANCELLED: "Teslim reddedildi. Karar kaydedildi.",
-        TaskStatus.AWAITING_APPROVAL: "Geçerli karar alınmadı. Teslim onay bekliyor.",
-    }.get(status, "Teslim durdu. Kayıtları kontrol edin. Otomatik tekrar yok."), flush=True)
-    if sys.stdin.isatty() and sys.argv[1:2] == ["--academy-delivery"]:
-        try:
-            input("Genel Müdürlük ekranını yenileyin. Kapatmak için Enter: ")
-        except (EOFError, OSError, KeyboardInterrupt):
-            pass
-    raise SystemExit(0 if status == TaskStatus.SUCCEEDED else 1)
+    from .approval import finish_terminal
+    finish_terminal(status)

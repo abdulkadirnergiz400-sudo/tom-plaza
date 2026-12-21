@@ -127,14 +127,19 @@ class TaskExecutor:
 
     def resume_delivery(self, ident, recheck, notice):
         """Limit this invocation to one waiting delivery, never recover other claims."""
+        return self.resume_approval(ident, "deliver", recheck, notice)
+
+    def resume_approval(self, ident, kind, recheck, notice):
+        if kind not in ("scout.resolve", "scout.fetch", "deliver"):
+            raise InvalidTransition("Unsupported approval")
         graph = self.graph
-        handler = self.handlers["deliver"]
+        handler = self.handlers[kind]
         with exclusive(graph.store):
             recheck()
             task = graph.get(ident)
-            if (task.kind != "deliver" or not task.requires_approval or handler.pure
+            if (task.kind != kind or not task.requires_approval or handler.pure
                     or task.status != S.AWAITING_APPROVAL or self.gate is None):
-                raise InvalidTransition("Not a waiting delivery")
+                raise InvalidTransition("Not a waiting approval")
             notice()
             owner = uuid4().hex
             if self._claim(task, handler, owner, recheck=recheck):

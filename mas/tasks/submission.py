@@ -122,7 +122,9 @@ def run(ident):
     return assess(root, params["project"], submission=(ident, scope, params))
 
 
-def _spawn(ident, *, scout=False, delivery=False, academy=False):
+def _spawn(ident, *, scout=False, delivery=False, academy=False, network=False):
+    if network and (not scout or delivery):
+        raise ValueError
     if academy and (not delivery or scout):
         raise ValueError
     if sys.platform != "win32" or not HEX.fullmatch(ident):
@@ -133,6 +135,8 @@ def _spawn(ident, *, scout=False, delivery=False, academy=False):
     module = "delivery_recovery" if delivery else "scout_ui" if scout else "academy_review"
     _check_path(doctor.ROOT / "mas/tasks" / (module + ".py"))
     option = "--academy-delivery" if academy else "--delivery" if delivery else "--submission"
+    if network:
+        option = "--network"
     return subprocess.Popen(  # nosec B603 - checked venv, static module, hex identifier only
         [str(exe), "-E", "-s", "-B", "-X", "utf8", "-m", "mas.tasks." + module,
          option, ident], cwd=doctor.ROOT, shell=False, close_fds=True,
@@ -164,6 +168,21 @@ class Terminal:
             if expected is not None and expected != record:
                 raise ValueError
             self.process = _spawn(ident, scout=True)
+        finally:
+            self.lock.release()
+
+    def network(self, ident, task):
+        from .scout_ui import network_review
+        from .delivery_recovery import idle
+        if not self.lock.acquire(blocking=False):
+            raise RuntimeError("Terminal busy")
+        try:
+            if self.process is not None and self.process.poll() is None:
+                raise RuntimeError("Terminal busy")
+            root = workspace()
+            if network_review(root, task).ident != ident or not idle(root):
+                raise PermissionError
+            self.process = _spawn(task, scout=True, network=True)
         finally:
             self.lock.release()
 

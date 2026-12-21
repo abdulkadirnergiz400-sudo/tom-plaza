@@ -10,7 +10,7 @@ import sys
 import time
 
 from mas.artifacts.store import _check_path
-from . import doctor
+from . import doctor, public_academy
 from .academy_review import scope
 from .review_source import pack, sha
 
@@ -65,7 +65,7 @@ def artifact(db, root, producer, kind, scope=SCOPE):
 
 def pending_summary(db, root, producer, scope):
     """Check Academy draft bytes without exposing them to the viewer or delivery."""
-    if not scope[0].startswith("gui-"):
+    if not scope[0].startswith("gui-") and not public_academy.coordinated(scope):
         raise ValueError
     item, digest, inputs, _ = _checked_artifact(
         db, root, producer, "summary_draft", scope, "draft")
@@ -76,7 +76,8 @@ def _checked_artifact(db, root, producer, kind, scope, status):
     scout = scope[0].startswith("scout-ui-")
     if scout:
         stage = {**PRODUCERS, "search_results": "scout.resolve",
-                 "repo_snapshot": "scout.fetch", "indexed_text": "docs.index"}[kind]
+                 "repo_snapshot": "scout.fetch", "indexed_text": (
+                     public_academy.KIND if public_academy.coordinated(scope) else "docs.index")}[kind]
     elif scope != SCOPE and kind == "search_results":
         stage = "academy.review"
     else:

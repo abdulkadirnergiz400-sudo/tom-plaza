@@ -276,6 +276,10 @@ def directorate_worker(result, action, fields, plan, filters, terminal, selected
                 plan = api.save(fields, plan)
                 notice = "Kaydedildi."
             elif action == "recover":
+                if selected.entry.network_task:
+                    api.resume_network(selected, terminal)
+                    result.put(("Ağ izni terminali açıldı. Karar sonrası Yenile seçin.", plan, None, False))
+                    return
                 api.resume_academy(selected, terminal)
                 result.put(("Academy teslim terminali açıldı. Yeni karar sonrası Yenile seçin.", plan, None, False))
                 return
@@ -324,7 +328,7 @@ def directorate_background(args):
 
 class DirectorateForm:
     def __init__(self, pane, view):
-        from mas.tasks.directorate import LOCAL, PUBLIC, TEAMS, GROUPS, PRIORITIES, LIMIT
+        from mas.tasks.directorate import LOCAL, PUBLIC, CROSS, TEAMS, GROUPS, PRIORITIES, LIMIT
         self.view = view
         self.panel = tk.Frame(pane, bg=BG)
         self.result = queue.Queue()
@@ -332,12 +336,12 @@ class DirectorateForm:
         self.plans = []
         self.more = False
         self.offset = 0
-        self.message = ("Academy için .tom-review/inbox/<proje> klasör adını, Scout için public GitHub URL girin.\n"
+        self.message = ("Genel Müdürlük 3.0 · Yerel plan için proje adı, Scout ve çoklu plan için public GitHub URL girin.\n"
                         "Forge yalnız statik tarama yapar. E-ticaret ve içerik planlandı. Onaylar terminalden verilir.")
         self.editor = tk.Frame(self.panel, bg=BG)
         self.editor.pack(fill="x")
         self.editor.columnconfigure(1, weight=1)
-        self.template = ttk.Combobox(self.editor, values=(LOCAL, PUBLIC), state="readonly")
+        self.template = ttk.Combobox(self.editor, values=(LOCAL, PUBLIC, CROSS), state="readonly")
         self.template.current(0)
         self.inputs = (tk.Entry(self.editor), self.template, tk.Entry(self.editor), tk.Entry(self.editor))
         for i, (title, field) in enumerate(zip(("Üst görev adı", "Şablon", "Proje / URL", "Amaç"), self.inputs)):
@@ -427,8 +431,10 @@ class DirectorateForm:
         if item.entry.pending:
             for key in ("cancel", "launch"):
                 self.buttons[key].configure(state="normal")
-        if item.academy_delivery_ready:
-            self.buttons["recover"].configure(state="normal")
+        self.buttons["recover"].configure(text="Ağ onayına dön" if item.entry.network_task
+                                          else "Teslim onayına dön")
+        available = item.entry.network_task or item.academy_delivery_ready
+        self.buttons["recover"].configure(state="normal" if available else "disabled")
         if item.retry:
             self.buttons["retry"].configure(state="normal")
         self.message = self.summary + "\n" + item.detail()
@@ -570,8 +576,9 @@ class TaskBoard:
 
     def continue_task(self):
         selected = self.table.selection()
-        if selected and selected[0] in self.entries and self.entries[selected[0]].pending:
-            self.request(selected=self.entries[selected[0]])
+        row = self.entries.get(selected[0]) if selected else None
+        if row and (row.pending or row.network_task):
+            self.request(selected=row)
 
     def request(self, offset=None, selected=None, delivery=False):
         if self.timer is not None:
@@ -622,7 +629,10 @@ class TaskBoard:
             return
         row = self.entries[keys[0]]
         self.message = row.detail()
-        self.resume.configure(state="normal" if row.pending else "disabled")
+        if getattr(self, "network_mode", False) != bool(row.network_task):
+            self.network_mode = bool(row.network_task)
+            self.resume.configure(text="Ağ onayına dön" if self.network_mode else "Terminalde devam et")
+        self.resume.configure(state="normal" if row.pending or row.network_task else "disabled")
         if hasattr(self, "delivery"):
             self.delivery.configure(state="normal" if row.scout and row.delivery_ready else "disabled")
         if self.view.page == BOARD:
