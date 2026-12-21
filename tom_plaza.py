@@ -275,6 +275,19 @@ def directorate_worker(result, action, fields, plan, filters, terminal, selected
             if action == "record":
                 plan = api.save(fields, plan)
                 notice = "Kaydedildi."
+            elif action in ("generate", "xlsx", "pdf"):
+                from mas.tasks import product_engine
+                plan = selected.plan
+                if selected.entry != api.status(plan):
+                    raise PermissionError
+                if action == "generate" and selected.entry.can_generate:
+                    product_engine.produce(plan.ident)
+                    notice = "Üretim tamamlandı. Kalite sonuçlarını inceleyin."
+                elif action in selected.entry.exports:
+                    terminal.product(plan, action)
+                    notice = "Terminalde dosya ve hedefi kontrol edin. Karar sonrası Yenile seçin."
+                else:
+                    raise PermissionError
             elif action == "recover":
                 if selected.entry.network_task:
                     api.resume_network(selected, terminal)
@@ -325,7 +338,14 @@ def directorate_worker(result, action, fields, plan, filters, terminal, selected
         if entry.delivery_ready:
             message += "\nGerçek Görevler → Scout → Teslim onayına dön"
         result.put((message, plan, None, entry.pending))
+    except ImportError:
+        result.put(("Üretim paketlerini yükleyin. Proje ortamında pip install -r requirements.txt çalıştırın.",
+                    None, None, False))
     except Exception:
+        if action in ("generate", "xlsx", "pdf"):
+            result.put(("Üretim veya dışa aktarım durdu. Kayıtları ve hedefi kontrol edip yenileyin.",
+                        None, None, False))
+            return
         result.put(("İşlem durdu. Adı, kaynağı, belge değişikliklerini ve mevcut kayıtları kontrol edin. "
                     "Aynı ad veya istek farklı plana bağlanamaz. Listeyi yenileyin.", None, None, False))
 
@@ -361,7 +381,7 @@ class DirectorateForm:
         actions = tk.Frame(self.editor, bg=BG)
         actions.grid(row=5, columnspan=2, sticky="w")
         self.idea_label = view.label(self.editor, "Seçilen fikir", 10, MUTED)
-        self.idea = ttk.Combobox(self.editor, values=products.CHOICES, state="readonly")
+        self.idea = ttk.Combobox(self.editor, values=products.OPTIONS, state="readonly")
         self.idea.current(0)
         self.idea.bind("<<ComboboxSelected>>", lambda event: self.preview())
         self.template.bind("<<ComboboxSelected>>", self.switch_template)
@@ -408,6 +428,11 @@ class DirectorateForm:
             button = view.button(row, title, lambda k=key: self.request(k))
             button.pack(side="left", padx=2)
             self.buttons[key] = button
+        self.engine = tk.Frame(self.monitor, bg=BG)
+        for key, title in (("generate", "Ürün oluştur"), ("xlsx", "Excel dışa aktar"), ("pdf", "PDF dışa aktar")):
+            button = view.button(self.engine, title, lambda k=key: self.request(k))
+            button.pack(side="left", padx=2)
+            self.buttons[key] = button
         self.lines = {}
         self.disable()
 
@@ -427,7 +452,7 @@ class DirectorateForm:
             self.idea_label.grid(row=4, column=0, sticky="w", padx=6)
             self.idea.grid(row=4, column=1, sticky="ew", pady=3)
             self.message = ("Kategori ve hedef kitleyi girin. Fikirleri göster ile üç öneriyi inceleyin.\n"
-                            "Bir fikir seçin, planı kaydedin ve Çalıştır ile yerel taslağı oluşturun.")
+                            "Dosya üretimi için Aylık bütçe planlayıcısı seçin. Taslağı kaydedip Çalıştır seçin.")
         else:
             self.message = "Kaynağı ve amacı girip planı önizleyin."
         self.view.show(DIRECTORATE)
@@ -463,6 +488,14 @@ class DirectorateForm:
         item = self.lines.get(keys[0]) if keys else None
         if not item:
             return
+        if hasattr(self, "engine"):
+            self.engine.pack_forget()
+            if item.entry.product and item.entry.state == "Tamamlandı":
+                self.engine.pack(side="bottom", fill="x")
+                if item.entry.can_generate:
+                    self.buttons["generate"].configure(state="normal")
+                for fmt in item.entry.exports:
+                    self.buttons[fmt].configure(state="normal")
         self.plan = item.plan
         self.rank.set(item.priority)
         self.buttons["priority"].configure(state="normal")
@@ -516,7 +549,7 @@ class DirectorateForm:
             self.filter.set(TEAM if fields[1] == TEAM else "Tümü")
             self.group.current(0)
         filters = (self.filter.get(), self.group.get(), self.offset)
-        self.message = "Kontrol ediliyor…"
+        self.message = "Excel ve PDF oluşturuluyor…" if action == "generate" else "Kontrol ediliyor…"
         self.view.show(DIRECTORATE)
         args = (self.result, action, fields, self.plan, filters, self.view.form.terminal)
         directorate_background((*args, selected, self.rank.get()))
@@ -539,6 +572,7 @@ class DirectorateForm:
         if page is not None:
             lines, more, hidden = page
             self.editor.pack_forget()
+            self.engine.pack_forget()
             self.monitor.pack(fill="x")
             self.back.configure(state="normal" if self.offset else "disabled")
             self.forward.configure(state="normal" if more else "disabled")

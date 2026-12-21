@@ -117,7 +117,8 @@ def propose(fields):
     plan, _, _ = _prepare(*fields)
     steps = preview(plan.template, fields[2]).steps
     if plan.template == products.TEAM:
-        return plan, plan.label() + " · " + fields[4] + "\n" + products.ideas(fields[2], fields[3])
+        return plan, plan.label() + " · " + fields[4] + "\n" + products.ideas(
+            fields[2], fields[3], fields[4] == products.MONTH)
     return plan, "\n".join([plan.label(), *(
         f"{i}. {step.department} · {step.action} — {step.permission}"
         for i, step in enumerate(steps, 1))])
@@ -235,7 +236,17 @@ def _clean(db, child, retries, failed=False):
 
 def _entry(db, root, plan):
     if plan.template == products.TEAM:
-        return products.entry(db, root, plan.child)
+        from . import product_engine as engine
+        entry = products.entry(db, root, plan.child)
+        if entry.state != "Tamamlandı":
+            return entry
+        if entry.unsupported:
+            return entry
+        try:
+            history, generate, formats = engine.history(db, root, plan.ident)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            return replace(entry, receipt="Üretim veya hedef doğrulanamadı. Dışa aktarım kapalı.\n" + entry.receipt)
+        return replace(entry, receipt=history + "\n\n" + entry.receipt, can_generate=generate, exports=formats)
     inspect = board.inspect if plan.template == LOCAL else scout_ui.entry
     entry = inspect(db, root, plan.child)
     # Scout maps malformed evidence to a generic error. Never list an
@@ -290,6 +301,9 @@ class Line:
 
     def detail(self):
         message = self.plan.label() + "\n" + self.entry.detail()
+        if self.entry.unsupported and self.entry.state == "Tamamlandı":
+            from .product_spec import UNSUPPORTED
+            message = UNSUPPORTED + "\n" + message
         if self.plan.template == CROSS and self.entry.state in ("Bekliyor", "Onay bekliyor", "Çalışıyor"):
             remaining = ("Scout metadata", "Scout dosyaları", "Forge taraması", "Academy dizini",
                          "Rapor", "Doğrulama", "Teslim")[len(self.entry.stages):]
