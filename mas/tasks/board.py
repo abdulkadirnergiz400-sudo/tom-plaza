@@ -3,14 +3,14 @@ from dataclasses import dataclass
 from datetime import datetime
 import re
 
-from . import submission as sub
+from . import submission as sub, products
 from .control_center import STATUS, STAGES
 from .review_source import sha, pack
 
 LIMIT = 100
 KINDS = (sub.KIND, "forge.scan", "academy.index", "review.summary", "validate", "deliver")
 OUTPUTS = ("search_results", "security_report", "indexed_text", "summary_draft", "validation_report")
-DEPARTMENTS = ("Tümü", "Academy", "Forge", "Scout")
+DEPARTMENTS = ("Tümü", "Academy", "Forge", "Scout", products.TEAM)
 STATES = ("Tümü", "Bekliyor", "Onay bekliyor", "Tamamlandı", "Hata", "Kesildi",
           "Reddedildi", "Çalışıyor", "Engelli", "İptal edildi")
 LABELS = dict(STATUS, failed="Hata")
@@ -28,6 +28,7 @@ class Entry:
     scout: bool = False
     delivery_ready: bool = False
     network_task: str = ""
+    product: bool = False
 
     @property
     def pending(self):
@@ -136,13 +137,16 @@ def page(department="Tümü", state="Tümü", offset=0):
     with sub.reader(root) as db:
         rows = db.execute("""SELECT a.id, MAX(t.updated_at) AS stamp, a.kind FROM tasks a
             JOIN tasks t ON a.project=t.project AND a.version=t.version
-            WHERE (a.kind='academy.review' OR (a.kind='scout.resolve' AND a.project GLOB 'scout-ui-*'))
+            WHERE (a.kind='academy.review' OR (a.kind='review.summary' AND a.project GLOB 'product-*')
+                   OR (a.kind='scout.resolve' AND a.project GLOB 'scout-ui-*'))
               AND length(a.id)=64
             GROUP BY a.rowid ORDER BY stamp DESC,a.rowid DESC LIMIT ? OFFSET ?""",
                           (LIMIT + 1, offset)).fetchall()
         for ident, _, kind in rows[:LIMIT]:
             try:
-                if kind == "scout.resolve":
+                if kind == "review.summary":
+                    item = products.entry(db, root, ident)
+                elif kind == "scout.resolve":
                     from .scout_ui import entry
                     item = entry(db, root, ident)
                 else:
@@ -157,8 +161,11 @@ def page(department="Tümü", state="Tümü", offset=0):
                             for team, _, status in item.stages)
             if match:
                 items.append(item)
-    verified = sum(item.state == "Tamamlandı" for item in items)
+    verified = sum(not item.product and item.state == "Tamamlandı" for item in items)
     message = f"{len(items)} istek  ·  {verified} doğrulanmış teslim"
+    drafts = sum(item.product and item.state == "Tamamlandı" for item in items)
+    if drafts:
+        message += f"  ·  {drafts} yerel ürün taslağı"
     if items:
         message += "  ·  Son güncelleme: " + items[0].project
     if not rows:
@@ -171,6 +178,8 @@ def page(department="Tümü", state="Tümü", offset=0):
 
 
 def resume(terminal, selected):
+    if selected.product:
+        raise PermissionError
     if selected.scout and selected.network_task:
         terminal.network(selected.ident, selected.network_task)
         return
