@@ -67,8 +67,53 @@ def pdf(data, spec):
             raise ValueError
 
 
+def planner_excel(data, spec):
+    from openpyxl import load_workbook
+    from .product_tables import workbook
+    with ZipFile(BytesIO(data)) as archive:
+        if (len(archive.infolist()) > 40 or sum(f.file_size for f in archive.infolist()) > 2000000
+                or any(name.endswith(".bin") or "externalLinks" in name for name in archive.namelist())
+                or archive.testzip()):
+            raise ValueError
+    book = load_workbook(BytesIO(data))
+    expected = load_workbook(BytesIO(workbook(spec)))
+    if book.sheetnames != spec["sheets"] or book.calculation.calcMode != "auto":
+        raise ValueError
+    for sheet, reference in zip(book, expected):
+        if (sheet.dimensions != reference.dimensions or not sheet.print_area or not sheet.protection.sheet
+                or sheet.data_validations != reference.data_validations):
+            raise ValueError
+        for line in reference:
+            for cell in line:
+                actual = sheet[cell.coordinate]
+                if (cell.value != actual.value or cell.number_format != actual.number_format
+                        or cell.protection.locked != actual.protection.locked):
+                    raise ValueError
+
+
+def planner_pdf(data, spec):
+    from pypdf import PdfReader
+    from .product_pdf import generate
+    doc = PdfReader(BytesIO(data), strict=True)
+    reference = PdfReader(BytesIO(generate(spec)))
+    if doc.is_encrypted or len(doc.pages) != len(spec["pages"]):
+        raise ValueError
+    for page, original, label in zip(doc.pages, reference.pages, spec["pages"]):
+        text = page.extract_text()
+        if (text != original.extract_text() or label not in text or spec["id"][:12] not in text
+                or abs(float(page.mediabox.width)-595) > 1 or abs(float(page.mediabox.height)-842) > 1
+                or "/AA" in page or "/Annots" in page):
+            raise ValueError
+
+
 def inspect(fmt, data, spec):
     if not 0 < len(data) <= 512_000:
         raise ValueError
+    if spec["schema"] != "student-budget-v1":
+        from .product_registry import check, BUDGET
+        product = check(spec)
+        if product != BUDGET:
+            {"xlsx": planner_excel, "pdf": planner_pdf}[fmt](data, spec)
+            return sha(data)
     {"xlsx": excel, "pdf": pdf}[fmt](data, spec)
     return sha(data)

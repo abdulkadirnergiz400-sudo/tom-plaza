@@ -37,11 +37,17 @@ def field(text):
     return text
 
 
-def definition(name, category, audience, choice):
-    if choice not in OPTIONS:
+def definition(name, category, audience, choice, theme=None, version=None):
+    if theme is None and (choice not in OPTIONS or version is not None):
         raise ValueError
     owner = sub.project_key(name)
     params = dict(name=name, category=field(category), audience=field(audience), choice=choice)
+    if theme is not None:
+        from .product_registry import select
+        product = select(choice, theme, version)
+        if (category, audience) != (product.category, product.audience):
+            raise ValueError
+        params.update(theme=theme, version=product.schema)
     scope = (PREFIX + owner[4:], "brief-v1-" + sha(pack(params)))
     return scope, Task("review.summary", params=params, max_retries=0)
 
@@ -75,7 +81,10 @@ def ideas(category, audience, monthly=False):
     return "\n".join(lines)
 
 
-def brief(name, category, audience, choice):
+def brief(name, category, audience, choice, theme=None, version=None):
+    if theme is not None:
+        from .product_registry import preview, select
+        return (name + "\n" + preview(select(choice, theme, version), theme, audience)).encode()
     title, problem, _, _, _, difference, features = MONTH_FORMAT if choice == MONTH else FORMATS[CHOICES.index(choice)]
     return "\n".join((
         f"Ürün taslağı · {category} / {title}",

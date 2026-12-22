@@ -28,6 +28,8 @@ def _render(spec):
             pdfmetrics.registerFont(TTFont(name, str(fonts / filename)))
     stream = BytesIO()
     page = Canvas(stream, pagesize=A4, invariant=1, pageCompression=1)
+    design = spec["design"]
+    INK, SEA, PALE, PAPER = (design[k] for k in ("ink", "accent", "input", "paper"))
     info = content(spec)
     page.setTitle(info["title"])
     page.setAuthor("TOM PLAZA")
@@ -65,11 +67,18 @@ def _render(spec):
                 x += w
             box(left, y+step-.6, width, .6, "C2D1D3")
 
+    if spec.get("key", "butce") != "butce":
+        from .product_print import pages
+        page.setTitle(spec["type"])
+        pages(spec, page, text, box, table, left, width)
+        page.save()
+        return stream.getvalue()
+
     for number, title in enumerate(spec["pages"], 1):
         text(left, 48, "TOM PLAZA    /    ÖĞRENCİ SERİSİ", 10, SEA, True)
         text(W-left-50, 48, f"0{number} / 05", 10, SEA, True)
         box(left, 62, width, 1, SEA)
-        text(left, 107 if number > 1 else 233, title, 24 if number > 1 else 42, INK, True)
+        text(left, 107 if number > 1 else 233, title, design["heading"] if number > 1 else 42, INK, True)
         if number == 1:
             for i, height in enumerate((24, 49, 36, 70, 94)):
                 box(left+i*26, 180-height, 18, height, SEA if i != 3 else INK)
