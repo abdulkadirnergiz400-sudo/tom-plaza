@@ -14,6 +14,10 @@ Owner approval of the scoped MIT grant is recorded in LICENSE-CORE and LICENSING
 - Gateway labels, including qwen3.8-27b, and operator-configured Ollama/OpenAI-compatible endpoints do not establish actual model identity, license or server security. No live model was accessed.
 
 ## Required local model review
+**Sprint 18.1 security hold** — LocalVision is disabled before model loading and again before frame processing. This includes JPEG frames. There is no configuration override. LocalSpeech and FFmpeg sampling are independent. The [Pillow advisory](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) covers ImageMath integer operations through 13.0.0. The application does not call those operations directly. Keeping Pillow for ReportLab means the package is still present and must still be audited.
+
+Before adding an exact release to `_REVIEWED_VISION_PILLOW`, verify its official distribution, the advisory fix, runtime compatibility and both dependency audits. Test both supported Python versions. Never enable a vulnerable version on Python 3.10 for compatibility. The manifest requirements below continue to apply after the hold is lifted.
+
 LocalVision and LocalSpeech now require manifest_path and manifest_sha256 keyword arguments. The operator must independently review the publisher's immutable source revision, exact license and file inventory, and obtain expected SHA-256 values from trusted reviewed artifacts before loading. Store the JSON manifest outside the model directory and its digest separately in a trusted record. Example schema (illustrative, not approved):
 
     {"kind":"vision","source":"publisher/model","revision":"<40-character commit hash>","license":"Apache-2.0","reviewed_by":"operator","files":{"model.safetensors":"<64-character SHA-256>"}}

@@ -6,15 +6,29 @@ from .product_spec import SHEETS, PAGES, EXPENSES, content
 from .review_source import sha
 
 
-def excel(data, spec):
+def _read_text_workbook(data, sheet_count):
+    """Only the image-free package layout emitted by our two workbook builders."""
     from openpyxl import load_workbook
+    from openpyxl.packaging.relationship import get_dependents
+    allowed = {"[Content_Types].xml", "_rels/.rels", "docProps/app.xml", "docProps/core.xml",
+               "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml", "xl/theme/theme1.xml"}
+    allowed.update(f"xl/worksheets/sheet{i}.xml" for i in range(1, sheet_count + 1))
     with ZipFile(BytesIO(data)) as files:
-        if (sum(f.file_size for f in files.infolist()) > 2_000_000
-                or len(set(files.namelist())) != len(files.namelist())
-                or any(n.endswith(".bin") or "externalLinks" in n for n in files.namelist())
-                or files.testzip()):
-            raise ValueError
-    book = load_workbook(BytesIO(data))
+        if (len(files.infolist()) != len(allowed) or set(files.namelist()) != allowed
+                or sum(f.file_size for f in files.infolist()) > 2_000_000 or files.testzip()):
+            raise ValueError("Unexpected workbook parts")
+        for path in ("_rels/.rels", "xl/_rels/workbook.xml.rels"):
+            for rel in get_dependents(files, path):
+                if (rel.TargetMode == "External" or rel.target not in allowed
+                        or rel.Type.rsplit("/", 1)[-1] not in {
+                            "officeDocument", "core-properties", "extended-properties",
+                            "worksheet", "styles", "theme"}):
+                    raise ValueError("Unexpected workbook relationship")
+    return load_workbook(BytesIO(data))
+
+
+def excel(data, spec):
+    book = _read_text_workbook(data, len(SHEETS))
     if tuple(book.sheetnames) != SHEETS or book.calculation.calcMode != "auto":
         raise ValueError
     expected = {("Gelirler", "D37"): "=SUM(D6:D35)", ("Giderler", "D37"): "=SUM(D6:D35)",
@@ -70,12 +84,7 @@ def pdf(data, spec):
 def planner_excel(data, spec):
     from openpyxl import load_workbook
     from .product_tables import workbook
-    with ZipFile(BytesIO(data)) as archive:
-        if (len(archive.infolist()) > 40 or sum(f.file_size for f in archive.infolist()) > 2000000
-                or any(name.endswith(".bin") or "externalLinks" in name for name in archive.namelist())
-                or archive.testzip()):
-            raise ValueError
-    book = load_workbook(BytesIO(data))
+    book = _read_text_workbook(data, len(spec["sheets"]))
     expected = load_workbook(BytesIO(workbook(spec)))
     if book.sheetnames != spec["sheets"] or book.calculation.calcMode != "auto":
         raise ValueError

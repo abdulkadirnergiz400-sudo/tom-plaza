@@ -97,14 +97,20 @@ def binary(db, root, src, fmt, *, draft=False):
 
 
 def render(fmt, definition):
-    from . import product_excel, product_pdf, product_quality
-    if definition["schema"] == "student-budget-v1":
-        data = {"xlsx": product_excel.generate, "pdf": product_pdf.generate}[fmt](definition)
-    else:
+    from . import product_quality
+    legacy = definition["schema"] == "student-budget-v1"
+    if not legacy:
         from .product_registry import check
-        from .product_tables import workbook
         check(definition)
-        data = {"xlsx": workbook, "pdf": product_pdf.generate}[fmt](definition)
+    if fmt == "pdf":
+        from .product_pdf import generate
+    elif fmt == "xlsx" and legacy:
+        from .product_excel import generate
+    elif fmt == "xlsx":
+        from .product_tables import workbook as generate
+    else:
+        raise ValueError("Unsupported product format")
+    data = generate(definition)
     product_quality.inspect(fmt, data, definition)
     return data
 

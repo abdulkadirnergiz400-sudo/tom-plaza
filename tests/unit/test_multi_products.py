@@ -19,6 +19,29 @@ def definition(p, theme="Modern"):
 
 
 class Catalogue(TestCase):
+    def test_workbook_rejects_embedded_images_before_loading(self):
+        from zipfile import ZipFile
+        old = product_spec.architect(dict(category="Bütçe", audience="Öğrenciler",
+                                          choice=products.MONTH), "a"*64, "b"*32, "c"*64)
+        for spec in (old, definition(reg.SAVINGS)):
+            clean = engine.render("xlsx", spec)
+            for extra in ("xl/media/image1.jpg", "xl/worksheets/_rels/sheet1.xml.rels"):
+                payload = BytesIO(clean)
+                with ZipFile(payload, "a") as archive:
+                    archive.writestr(extra, b"untrusted")
+                with patch("openpyxl.load_workbook") as load, patch("PIL.Image.open") as decode:
+                    with self.assertRaisesRegex(ValueError, "workbook parts"):
+                        product_quality.inspect("xlsx", payload.getvalue(), spec)
+                    load.assert_not_called()
+                    decode.assert_not_called()
+
+    def test_product_formats_do_not_decode_images(self):
+        with patch("PIL.Image.open", side_effect=AssertionError("unexpected image decoder")) as decode:
+            for p in reg.REGISTRY.values():
+                for fmt in ("xlsx", "pdf"):
+                    self.assertTrue(engine.render(fmt, definition(p)))
+            decode.assert_not_called()
+
     def test_registry(self):
         self.assertEqual(len(reg.REGISTRY), 4)
         self.assertEqual(len(set(p.key for p in reg.REGISTRY.values())), 4)
