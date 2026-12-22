@@ -5,6 +5,35 @@ from tom_vision2 import analyze,director_draft,LocalVision,verify_model_director
 from types import SimpleNamespace
 import hashlib,json
 class Vision2Test(unittest.TestCase):
+    def test_reject_foreign_frame_before_processing(self):
+        from PIL import Image, UnidentifiedImageError
+        vision = LocalVision.__new__(LocalVision)
+        vision.processor = Mock()
+        with tempfile.TemporaryDirectory() as d, patch.dict('sys.modules', {'torch': Mock()}):
+            frame = Path(d) / 'frame_00.jpg'
+            for fmt, mode in [('TIFF', 'I'), ('PNG', 'RGB')]:
+                with self.subTest(fmt=fmt):
+                    Image.new(mode, (16, 16)).save(frame, format=fmt)
+                    with self.assertRaises(UnidentifiedImageError):
+                        vision(frame)
+            Image.new('RGB', (481, 32)).save(frame)
+            with self.assertRaises(ValueError):
+                vision(frame)
+            vision.processor.assert_not_called()
+
+    def test_jpeg_preview_reaches_processor(self):
+        from PIL import Image
+        vision = LocalVision.__new__(LocalVision)
+        from unittest.mock import MagicMock
+        vision.processor = Mock(return_value=MagicMock())
+        vision.processor.batch_decode.return_value = ['ok']
+        vision.model = MagicMock()
+        with tempfile.TemporaryDirectory() as d, patch.dict('sys.modules', {'torch': MagicMock()}):
+            frame = Path(d) / 'frame_00.jpg'
+            Image.new('RGB', (480, 320)).save(frame)
+            self.assertEqual(vision(frame), 'ok')
+            self.assertEqual(vision.processor.call_args.kwargs['images'][0].mode, 'RGB')
+
     def test_observations(self):
         with tempfile.TemporaryDirectory() as d:
             with patch('tom_vision2.inspect',return_value=(Path(d),{'samples':[{'second':0,'file':'x.jpg'}],'duration':2})):
