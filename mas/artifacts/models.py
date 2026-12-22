@@ -4,6 +4,8 @@ from pathlib import Path
 
 
 class ArtifactKind(str, Enum):
+    PRODUCT_XLSX = "product_xlsx"
+    PRODUCT_PDF = "product_pdf"
     SEARCH_RESULTS = "search_results"
     REPO_SNAPSHOT = "repo_snapshot"
     SECURITY_REPORT = "security_report"

@@ -122,7 +122,9 @@ def run(ident):
     return assess(root, params["project"], submission=(ident, scope, params))
 
 
-def _spawn(ident, *, scout=False, delivery=False, academy=False, network=False):
+def _spawn(ident, *, scout=False, delivery=False, academy=False, network=False, product=None):
+    if product is not None and (product not in ("xlsx", "pdf") or scout or delivery or network or academy):
+        raise ValueError
     if network and (not scout or delivery):
         raise ValueError
     if academy and (not delivery or scout):
@@ -133,13 +135,15 @@ def _spawn(ident, *, scout=False, delivery=False, academy=False, network=False):
     if Path(sys.executable) != _check_path(exe) or not exe.is_file():
         raise PermissionError
     module = "delivery_recovery" if delivery else "scout_ui" if scout else "academy_review"
+    if product:
+        module = "product_engine"
     _check_path(doctor.ROOT / "mas/tasks" / (module + ".py"))
     option = "--academy-delivery" if academy else "--delivery" if delivery else "--submission"
     if network:
         option = "--network"
     return subprocess.Popen(  # nosec B603 - checked venv, static module, hex identifier only
         [str(exe), "-E", "-s", "-B", "-X", "utf8", "-m", "mas.tasks." + module,
-         option, ident], cwd=doctor.ROOT, shell=False, close_fds=True,
+         product or option, ident], cwd=doctor.ROOT, shell=False, close_fds=True,
         creationflags=subprocess.CREATE_NEW_CONSOLE)
 
 
@@ -168,6 +172,20 @@ class Terminal:
             if expected is not None and expected != record:
                 raise ValueError
             self.process = _spawn(ident, scout=True)
+        finally:
+            self.lock.release()
+
+    def product(self, plan, fmt):
+        from .directorate import status
+        from .delivery_recovery import idle
+        if not self.lock.acquire(blocking=False):
+            raise RuntimeError("Terminal busy")
+        try:
+            if self.process is not None and self.process.poll() is None:
+                raise RuntimeError("Terminal busy")
+            if fmt not in status(plan).exports or not idle(workspace()):
+                raise PermissionError
+            self.process = _spawn(plan.ident, product=fmt)
         finally:
             self.lock.release()
 

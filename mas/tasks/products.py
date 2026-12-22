@@ -23,7 +23,12 @@ FORMATS = (
      "Orta", "3–5 iş günü", "Ücretsiz eğitim içerikleri alternatif olabilir",
      "İlk uygulamaya eşlik eden çözümlü alıştırma", ("Kısa anlatım", "Uygulama", "Öz denetim")),
 )
+MONTH = "Aylık bütçe planlayıcısı"
+MONTH_FORMAT = (MONTH, "Ay içindeki para akışını izlemek zor", "Orta", "2–4 iş günü",
+                "Ücretsiz bütçe tabloları alternatif olabilir", "Öğrenci giderleri ve yazdırılabilir günlük",
+                ("Gelir ve gider takibi", "Aylık özet", "Bütçe karşılaştırması"))
 CHOICES = tuple(f[0] for f in FORMATS)
+OPTIONS = CHOICES + (MONTH,)
 
 
 def field(text):
@@ -33,7 +38,7 @@ def field(text):
 
 
 def definition(name, category, audience, choice):
-    if choice not in CHOICES:
+    if choice not in OPTIONS:
         raise ValueError
     owner = sub.project_key(name)
     params = dict(name=name, category=field(category), audience=field(audience), choice=choice)
@@ -43,6 +48,8 @@ def definition(name, category, audience, choice):
 
 def example(category, audience, choice):
     # Fixed writing prompts only. No inferred demand or user profiling.
+    if choice == MONTH:
+        return f"{audience} için aylık gelir ve giderleri dengeleme"
     topic = category.casefold()
     if any(word in topic for word in ("bütçe", "finans", "tasarruf")):
         actions = ("giderleri haftalara bölme", "iki harcama planını karşılaştırma",
@@ -57,10 +64,10 @@ def example(category, audience, choice):
     return f"{audience} için {actions[CHOICES.index(choice)]}"
 
 
-def ideas(category, audience):
+def ideas(category, audience, monthly=False):
     lines = ["Çevrimdışı fikirler · Pazar araştırması yapılmadı.",
              "Kategori ve kitle kullanıcı girdisidir. Tüm değerlendirmeler varsayımdır."]
-    for title, problem, effort, time, risk, difference, _ in FORMATS:
+    for title, problem, effort, time, risk, difference, _ in ((MONTH_FORMAT,) if monthly else FORMATS):
         lines.extend(("", f"{category} · {title}", f"Hedef kitle · {audience}",
                       f"Örnek kullanım · {example(category, audience, title)}",
                       f"Problem · {problem}", f"Üretim zorluğu · {effort} · Tahmini süre · {time}",
@@ -69,7 +76,7 @@ def ideas(category, audience):
 
 
 def brief(name, category, audience, choice):
-    title, problem, _, _, _, difference, features = FORMATS[CHOICES.index(choice)]
+    title, problem, _, _, _, difference, features = MONTH_FORMAT if choice == MONTH else FORMATS[CHOICES.index(choice)]
     return "\n".join((
         f"Ürün taslağı · {category} / {title}",
         f"Hedef kullanıcı · {audience}",
@@ -83,7 +90,7 @@ def brief(name, category, audience, choice):
         f"□ {category} örneğini oluştur ve ilk iki özelliği dene.",
         "□ İçerik haklarını, okunabilirliği ve kişisel veri içermediğini kontrol et.",
         "□ Kullanıcı denemesi yap ve geri bildirimleri işle.",
-        "", ideas(category, audience))).encode()
+        "", ideas(category, audience, choice == MONTH))).encode()
 
 
 def stored(db, child):
@@ -202,4 +209,6 @@ def entry(db, root, child):
                         or events != [(1, event) for event in history]):
                     raise ValueError
             receipt = "Yerel taslak · Bütünlük doğrulandı · Yayın yok\n" + data.decode()
-    return Entry(child, plan.name, max(row[3] for row in rows), label, tuple(stages), receipt, product=True)
+    from .product_spec import eligible
+    return Entry(child, plan.name, max(row[3] for row in rows), label, tuple(stages), receipt,
+                 product=True, unsupported=not eligible(params))

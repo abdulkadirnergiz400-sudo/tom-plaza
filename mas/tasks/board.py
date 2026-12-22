@@ -29,6 +29,9 @@ class Entry:
     delivery_ready: bool = False
     network_task: str = ""
     product: bool = False
+    unsupported: bool = False
+    can_generate: bool = False
+    exports: tuple = ()
 
     @property
     def pending(self):
