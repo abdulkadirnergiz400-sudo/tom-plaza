@@ -1,5 +1,7 @@
 pyyaml>=6.0
 
-pypdf==6.21.4
+pypdf==7.2.0
 openpyxl==3.1.5
 reportlab>=4.4,<5
+# Avoid older Pillow releases on supported runtimes. CVE-2026-137940 remains open.
+Pillow>=13.0.0 ; python_version >= "3.11"

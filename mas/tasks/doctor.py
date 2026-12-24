@@ -29,7 +29,7 @@ def workspace():
 def packages():
     for name in ("PyYAML", "pypdf"):
         version = metadata.version(name)
-        if name == "pypdf" and version != "6.21.4":
+        if name == "pypdf" and version != "7.2.0":
             return False
         if name == "PyYAML" and not re.fullmatch(r"(?:[6-9]|[1-9]\d+)(?:\.\d+)+", version):
             return False

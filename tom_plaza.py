@@ -379,11 +379,22 @@ class DirectorateForm:
             self.labels[-1].grid(row=i, column=0, sticky="w", padx=6)
             field.grid(row=i, column=1, sticky="ew", pady=3)
         actions = tk.Frame(self.editor, bg=BG)
-        actions.grid(row=5, columnspan=2, sticky="w")
+        actions.grid(row=6, columnspan=2, sticky="w")
         self.idea_label = view.label(self.editor, "Seçilen fikir", 10, MUTED)
         self.idea = ttk.Combobox(self.editor, values=products.OPTIONS, state="readonly")
         self.idea.current(0)
-        self.idea.bind("<<ComboboxSelected>>", lambda event: self.preview())
+        from mas.tasks import product_registry as registry
+        self.registry = registry
+        self.options = tk.Frame(self.editor, bg=BG)
+        self.family = ttk.Combobox(self.options, values=(*registry.FAMILIES, "Serbest fikir"), state="readonly")
+        self.theme = ttk.Combobox(self.options, values=tuple(registry.THEMES), state="readonly")
+        for title, widget in (("Ürün ailesi", self.family), ("Tema", self.theme)):
+            view.label(self.options, title, 10, MUTED).pack(side="left", padx=6)
+            widget.current(0)
+            widget.pack(side="left", padx=5)
+        self.family.bind("<<ComboboxSelected>>", self.change_family)
+        self.theme.bind("<<ComboboxSelected>>", self.change_product)
+        self.idea.bind("<<ComboboxSelected>>", self.change_product)
         self.template.bind("<<ComboboxSelected>>", self.switch_template)
         self.preview_button = view.button(actions, "Planı önizle", self.preview)
         self.preview_button.pack(side="left")
@@ -436,6 +447,33 @@ class DirectorateForm:
         self.lines = {}
         self.disable()
 
+    def change_family(self, event=None):
+        from mas.tasks.products import OPTIONS
+        titles = [p.title for p in self.registry.REGISTRY.values() if p.family == self.family.get()]
+        self.idea.configure(values=titles or OPTIONS)
+        self.idea.current(0)
+        self.theme.configure(state="readonly" if titles else "disabled")
+        self.change_product()
+
+    def change_product(self, event=None):
+        self.plan = None
+        self.record.configure(state="disabled")
+        if self.family.get() == "Serbest fikir":
+            self.message = "Kategori ve hedef kitleyi girip fikirleri önizleyin."
+            for field in self.inputs[2:]:
+                field.configure(state="normal")
+                if event is None:
+                    field.delete(0, "end")
+        else:
+            item = self.registry.select(self.idea.get(), self.theme.get())
+            for field, value in zip(self.inputs[2:], (item.category, item.audience)):
+                field.configure(state="normal")
+                field.delete(0, "end")
+                field.insert(0, value)
+                field.configure(state="readonly")
+            self.message = self.registry.preview(item, self.theme.get(), item.audience)
+        self.view.show(DIRECTORATE)
+
     def switch_template(self, event=None):
         from mas.tasks.products import TEAM
         product = self.template.get() == TEAM
@@ -443,7 +481,9 @@ class DirectorateForm:
         self.record.configure(state="disabled")
         self.labels[2].configure(text="Kategori" if product else "Proje / URL")
         self.labels[3].configure(text="Hedef kitle" if product else "Amaç")
+        self.options.grid_remove()
         for field in self.inputs[2:]:
+            field.configure(state="normal")
             field.delete(0, "end")
         self.preview_button.configure(text="Fikirleri göster" if product else "Planı önizle")
         self.idea_label.grid_remove()
@@ -451,8 +491,9 @@ class DirectorateForm:
         if product:
             self.idea_label.grid(row=4, column=0, sticky="w", padx=6)
             self.idea.grid(row=4, column=1, sticky="ew", pady=3)
-            self.message = ("Kategori ve hedef kitleyi girin. Fikirleri göster ile üç öneriyi inceleyin.\n"
-                            "Dosya üretimi için Aylık bütçe planlayıcısı seçin. Taslağı kaydedip Çalıştır seçin.")
+            self.options.grid(row=5, columnspan=2, sticky="w", pady=4)
+            self.idea_label.configure(text="Ürün türü")
+            self.change_family()
         else:
             self.message = "Kaynağı ve amacı girip planı önizleyin."
         self.view.show(DIRECTORATE)
@@ -539,6 +580,10 @@ class DirectorateForm:
         fields = tuple(field.get() for field in self.inputs)
         if fields[1] == TEAM:
             fields += (self.idea.get(),)
+            if self.family.get() != "Serbest fikir":
+                fields += (self.theme.get(),)
+        self.family.configure(state="disabled")
+        self.theme.configure(state="disabled")
         self.idea.configure(state="disabled")
         if action == "launch" and selected.entry.product:
             self.group.current(0)
@@ -565,7 +610,11 @@ class DirectorateForm:
         self.timer = None
         for field in self.inputs:
             field.configure(state="readonly" if field is self.template else "normal")
-        for widget in (self.filter, self.group, self.rank, self.idea):
+        if self.options.winfo_manager() and self.family.get() != "Serbest fikir":
+            for field in self.inputs[2:]:
+                field.configure(state="readonly")
+            self.theme.configure(state="readonly")
+        for widget in (self.filter, self.group, self.rank, self.idea, self.family):
             widget.configure(state="readonly")
         self.table.delete(*self.table.get_children())
         self.lines.clear()

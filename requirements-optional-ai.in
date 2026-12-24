@@ -3,4 +3,5 @@ transformers
 torch
 faster-whisper
 safetensors
-Pillow
+Pillow>=13.0.0 ; python_version >= "3.11"
+Pillow ; python_version < "3.11"

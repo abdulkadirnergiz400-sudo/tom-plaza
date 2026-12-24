@@ -15,6 +15,10 @@ UNSUPPORTED = ("Desteklenmiyor. Aylık bütçe planlayıcısı, Bütçe yönetim
 
 
 def eligible(params):
+    if "version" in params:
+        from .product_registry import select
+        item = select(params["choice"], params["theme"], params["version"])
+        return params["category"] == item.category and params["audience"] == item.audience
     return (params["choice"] == products.MONTH
             and params["category"].casefold() in ("bütçe yönetimi", "bütçe", "aylık bütçe", "öğrenci bütçesi")
             and params["audience"].casefold() in ("üniversite öğrencileri", "öğrenciler", "üniversite öğrencisi"))
@@ -24,6 +28,9 @@ def architect(params, child, record, digest):
     if (not eligible(params) or not products.sub.HEX.fullmatch(child) or not products.sub.HEX.fullmatch(digest)
             or len(record) != 32 or any(c not in "0123456789abcdef" for c in record)):
         raise ValueError(UNSUPPORTED)
+    if "version" in params:
+        from .product_registry import definition
+        return definition(params, dict(task=child, artifact=record, sha256=digest))
     spec = dict(schema="student-budget-v1", source=dict(task=child, artifact=record, sha256=digest),
                 category=params["category"], audience=params["audience"], type=products.MONTH,
                 features=["Gelir takibi", "Kategori toplamları", "Kalan bütçe", "Açık uyarısı"],

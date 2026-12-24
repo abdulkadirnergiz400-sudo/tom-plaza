@@ -96,12 +96,12 @@ def _bind(name, template, scope, child):
     return Plan(name, template, child, sha(pack(["directorate-v1", owner, template, scope, child])))
 
 
-def _prepare(name, template, source, goal, choice=None):
+def _prepare(name, template, source, goal, choice=None, theme=None):
     preview(template, source)
     if not goal.strip():
         raise ValueError
     if template == products.TEAM:
-        scope, task = products.definition(name, source, goal, choice)
+        scope, task = products.definition(name, source, goal, choice, theme)
     elif template == LOCAL:
         digest = submission.evidence(submission.workspace(), source).digest
         scope, params = submission.intent(source, goal, digest)
@@ -115,6 +115,9 @@ def _prepare(name, template, source, goal, choice=None):
 
 def propose(fields):
     plan, _, _ = _prepare(*fields)
+    if plan.template == products.TEAM and len(fields) == 6:
+        from .product_registry import preview as describe, select
+        return plan, plan.label() + "\n" + describe(select(*fields[4:]), fields[5], fields[3])
     steps = preview(plan.template, fields[2]).steps
     if plan.template == products.TEAM:
         return plan, plan.label() + " · " + fields[4] + "\n" + products.ideas(

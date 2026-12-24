@@ -44,7 +44,10 @@ def path(root, src, fmt):
     src.scope(fmt)
     if not sub.HEX.fullmatch(src.definition["id"]):
         raise ValueError
-    return _check_path(root / "exports" / src.definition["id"] / ("butce." + fmt))
+    if "key" in src.definition:
+        from .product_registry import check
+        check(src.definition)
+    return _check_path(root / "exports" / src.definition["id"] / (src.definition.get("key", "butce") + "." + fmt))
 
 
 def job(src, fmt, output=None):
@@ -94,8 +97,20 @@ def binary(db, root, src, fmt, *, draft=False):
 
 
 def render(fmt, definition):
-    from . import product_excel, product_pdf, product_quality
-    data = {"xlsx": product_excel.generate, "pdf": product_pdf.generate}[fmt](definition)
+    from . import product_quality
+    legacy = definition["schema"] == "student-budget-v1"
+    if not legacy:
+        from .product_registry import check
+        check(definition)
+    if fmt == "pdf":
+        from .product_pdf import generate
+    elif fmt == "xlsx" and legacy:
+        from .product_excel import generate
+    elif fmt == "xlsx":
+        from .product_tables import workbook as generate
+    else:
+        raise ValueError("Unsupported product format")
+    data = generate(definition)
     product_quality.inspect(fmt, data, definition)
     return data
 
@@ -156,6 +171,8 @@ def unused(db, src, fmt, output):
 def history(db, root, parent):
     src = source(db, root, parent)
     lines = ["Üretim geçmişi · " + src.definition["id"][:12]]
+    definition = src.definition
+    lines.append(f'{definition["type"]} · {definition["schema"]} · {definition["design"]["theme"]}')
     ready = []
     generate = False
     for fmt in FORMATS:
@@ -171,8 +188,10 @@ def history(db, root, parent):
             generate = True
             continue
         output = binary(db, root, src, fmt)
-        labels = spec.SHEETS if fmt == "xlsx" else spec.PAGES
+        labels = definition["sheets" if fmt == "xlsx" else "pages"]
         checks = "Formüller ve giriş kuralları" if fmt == "xlsx" else "A4, metin ve Türkçe karakterler"
+        if fmt == "xlsx":
+            checks = definition.get("quality", checks)
         lines.extend((f"{title} · {row[10]} UTC · {checks} doğrulandı", " / ".join(labels),
                       f"{len(output[2])} bayt · SHA-256 {output[1]}"))
         target = path(root, src, fmt)
