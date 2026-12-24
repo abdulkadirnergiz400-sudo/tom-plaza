@@ -27,6 +27,11 @@ class FirstUse(unittest.TestCase):
             self.http = p.start()
             self.addCleanup(p.stop)
 
+    def test_rejects_vulnerable_pdf_reader(self):
+        with patch.object(d.metadata, "version", side_effect={"PyYAML": "6.0", "pypdf": "6.21.4"}.__getitem__):
+            self.assertFalse(d.packages())
+        self.http.assert_not_called()
+
     def test_offline(self):
         self.assertEqual(d.main([]), 0)
         self.assertFalse(self.work.exists())
